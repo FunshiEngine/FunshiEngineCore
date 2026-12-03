@@ -22,13 +22,13 @@
 #include <iostream>
 
 #include "Prefab.h"
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "Herramientas/PathUtils.h"
 
 namespace fs = std::filesystem;
 
 std::string PrefabLibrary::directorioPrefabs() const {
-    fs::path base = EditorConfig::raizAssetsFijada();
+    fs::path base = RaizAssets::ruta();
     return (base / "Prefabs").string();
 }
 

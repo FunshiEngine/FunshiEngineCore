@@ -23,7 +23,7 @@
 #include <fstream>
 
 #include "../../Assets/Mesh.h"
-#include "../../Configuracion/EditorConfig.h"
+#include "../../Configuracion/RaizAssets.h"
 
 namespace {
 // Marcador y version del payload binario. v1 = ruta del tileset, numero de
@@ -69,7 +69,7 @@ void Tilemap::recargarTileset() {
     ultimoError_.clear();
     if (rutaTileset_.empty()) return;
     if (!cargarTilesetDesdeJson(
-            EditorConfig::absolutizarRuta(rutaTileset_), tileset_,
+            RaizAssets::absolutizar(rutaTileset_), tileset_,
             ultimoError_)) {
         tileset_ = Tileset{};
     }
@@ -79,7 +79,7 @@ void Tilemap::recargarTileset() {
 std::string Tilemap::rutaImagenTileset() const {
     if (rutaTileset_.empty()) return std::string();
     return tileset_.rutaImagenAbsoluta(
-        EditorConfig::absolutizarRuta(rutaTileset_));
+        RaizAssets::absolutizar(rutaTileset_));
 }
 
 const CapaTilemap* Tilemap::capa(int indice) const {
@@ -225,7 +225,7 @@ void Tilemap::serializeComponent(std::ofstream* file) {
     file->write(reinterpret_cast<const char*>(&kTilemapVersion),
                 sizeof(kTilemapVersion));
 
-    const std::string relativa = EditorConfig::relativizarRuta(rutaTileset_);
+    const std::string relativa = RaizAssets::relativizar(rutaTileset_);
     escribirCadena(file, relativa);
 
     const std::uint32_t total = static_cast<std::uint32_t>(capas_.size());
@@ -264,7 +264,7 @@ void Tilemap::deserializeComponent(std::ifstream* file) {
 
     std::string relativa;
     leerCadena(file, relativa, kMaxRutaTileset);
-    rutaTileset_ = EditorConfig::absolutizarRuta(relativa);
+    rutaTileset_ = RaizAssets::absolutizar(relativa);
 
     capas_.clear();
     std::uint32_t total = 0;

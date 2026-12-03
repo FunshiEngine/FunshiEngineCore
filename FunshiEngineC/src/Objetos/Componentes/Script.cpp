@@ -22,7 +22,7 @@
 #include "../Behaviour/IScriptBehaviour.h"
 #include "../Behaviour/ScriptGameObject.h"
 #include "../Behaviour/ScriptRuntime.h"
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "../Objetos/GameObject.h"
 #include "Diagnosticos/RegistroDiagnosticos.h"
 #include "Herramientas/LimitesSerializacion.h"
@@ -323,7 +323,7 @@ void Script::serializeComponent(std::ofstream* f) {
     // persiste relativa a la raiz de assets del proyecto (si esta fijada): los
     // fuentes viven bajo src<nombre>/Scripts, y asi la escena sigue valida al
     // mover/renombrar el proyecto entero.
-    const std::string pathGuardado = EditorConfig::relativizarRuta(dllPath);
+    const std::string pathGuardado = RaizAssets::relativizar(dllPath);
     size_t pathLength = pathGuardado.size();
     f->write(reinterpret_cast<const char*>(&pathLength), sizeof(size_t));
     f->write(pathGuardado.c_str(), pathLength);
@@ -373,7 +373,7 @@ void Script::deserializeComponent(std::ifstream* f) {
         if (pathLength > 0)
             f->read(&dllPath[0], static_cast<std::streamsize>(pathLength));
         // Escena nueva: relativa a la raiz de assets; legacy: absoluta intacta.
-        dllPath = EditorConfig::absolutizarRuta(dllPath);
+        dllPath = RaizAssets::absolutizar(dllPath);
 
         size_t nameLength = 0;
         if (!LimitesSerializacion::leerLongitud(*f, nameLength,
@@ -439,7 +439,7 @@ void Script::deserializeComponent(std::ifstream* f) {
         dllPath.resize(pathLength);
         if (pathLength > 0)
             f->read(&dllPath[0], static_cast<std::streamsize>(pathLength));
-        dllPath = EditorConfig::absolutizarRuta(dllPath);
+        dllPath = RaizAssets::absolutizar(dllPath);
 
         size_t nameLength = 0;
         if (!LimitesSerializacion::leerLongitud(*f, nameLength,

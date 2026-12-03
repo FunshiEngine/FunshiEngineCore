@@ -21,7 +21,7 @@
 #include "IAudioBackend.h"
 #include "NullAudioBackend.h"
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -238,8 +238,8 @@ int AudioEngine::reproducir(const std::string& clip, float volumen, bool bucle,
     // Ruta relativa: resolver contra la raiz de assets del proyecto (si hay)
     // para que el check de existencia funcione desde cualquier cwd.
     if (!std::filesystem::path(ruta).is_absolute() &&
-        !EditorConfig::raizAssetsFijada().empty())
-        ruta = EditorConfig::absolutizarRuta(ruta);
+        !RaizAssets::ruta().empty())
+        ruta = RaizAssets::absolutizar(ruta);
     // El archivo se comprueba aqui (hilo de juego) para poder avisar al que
     // lo pidio: el backend solo puede fallar en su hilo, y entonces el que
     // reproduce creeria que el sonido salio.

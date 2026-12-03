@@ -260,7 +260,7 @@ bool migrarDatosDesdeRutaOriginal(std::string& mensaje) {
     // actsua si la carpeta destino esta VACIA: nunca pisa datos ya existentes.
     //
     // Las rutas de assets de la escena se guardan RELATIVAS a la raiz de assets
-    // del proyecto (EditorConfig::relativizarRuta) y se vuelven absolutas al
+    // del proyecto (RaizAssets::relativizar) y se vuelven absolutas al
     // cargar, contra la raiz que se recalcula en cada arranque, asi que los
     // proyectos copiados siguen resolviendo sus assets sin tocar nada. La
     // excepcion son las escenas en formato legacy, que guardaban la ruta

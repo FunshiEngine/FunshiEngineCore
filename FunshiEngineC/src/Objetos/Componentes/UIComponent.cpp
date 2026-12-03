@@ -18,7 +18,7 @@
 */
 #include "UIComponent.h"
 
-#include "../../Configuracion/EditorConfig.h"
+#include "../../Configuracion/RaizAssets.h"
 
 #include <cstdint>
 #include <fstream>
@@ -168,7 +168,7 @@ bool leerWidget(std::ifstream* file, WidgetUI* widget, std::size_t* consumidos) 
 	if (!leerStringAcotado(file, &ruta, COTA_RUTA, consumidos)) return false;
 	// La ruta de la textura se guarda relativa al proyecto y se vuelve
 	// absoluta al cargar, como en el resto de los componentes con archivos.
-	widget->rutaTextura = EditorConfig::absolutizarRuta(ruta);
+	widget->rutaTextura = RaizAssets::absolutizar(ruta);
 
 	file->read(reinterpret_cast<char*>(&widget->tamanoTexto), sizeof(float));
 	*consumidos += sizeof(float);
@@ -205,7 +205,7 @@ void UIComponent::serializeComponent(std::ofstream* file) {
 	bloque.write(reinterpret_cast<const char*>(&cantidad), sizeof(cantidad));
 	for (const WidgetUI& widget : lienzo_.widgets()) {
 		WidgetUI copia = widget;
-		copia.rutaTextura = EditorConfig::relativizarRuta(copia.rutaTextura);
+		copia.rutaTextura = RaizAssets::relativizar(copia.rutaTextura);
 		escribirWidget(&bloque, copia);
 	}
 	const std::string datos = bloque.str();

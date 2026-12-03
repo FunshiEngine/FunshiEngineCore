@@ -26,7 +26,7 @@
 #include "../Assets/AssetException.h"
 #include "../Assets/AssetManager.h"
 #include "../Assets/AssimpMeshLoader.h"
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "../ExcepcionesCPP/RuntimeException.h"
 #include "../Diagnosticos/RegistroDiagnosticos.h"
 
@@ -77,7 +77,7 @@ void Modelos3D::setObject() {
 void Modelos3D::serializeEntity() {
     // Se persiste relativo a la raiz de assets del proyecto (si esta fijada),
     // para que la escena siga valida al renombrar/mover el proyecto entero.
-    const std::string almacenar = EditorConfig::relativizarRuta(filePath_);
+    const std::string almacenar = RaizAssets::relativizar(filePath_);
     const size_t length = almacenar.size();
     std::ofstream* out = myBinario->getOfBinariFile();
     out->write(reinterpret_cast<const char*>(&length), sizeof(size_t));
@@ -103,7 +103,7 @@ void Modelos3D::deserializeEntity() {
         }
         // Las escenas nuevas persisten la ruta relativa a la raiz de assets;
         // las legacy guardaban la absoluta, que se deja intacta.
-        filePath_ = EditorConfig::absolutizarRuta(filePath_);
+        filePath_ = RaizAssets::absolutizar(filePath_);
         setObject();
     } else {
         filePath_.clear();

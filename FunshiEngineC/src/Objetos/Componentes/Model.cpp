@@ -23,7 +23,7 @@
 #include <iostream>
 #include <vector>
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "../../Assets/AssetException.h"
 #include "../../Assets/AssetManager.h"
 #include "../../Assets/AssimpMeshLoader.h"
@@ -87,7 +87,7 @@ void Model::onLoaded(GameObject& /*owner*/) {
 void Model::serializeComponent(std::ofstream* fileNamePathContentObject) {
     // Se persiste relativo a la raiz de assets del proyecto (si esta fijada),
     // de modo que la escena siga valida al renombrar/mover el proyecto entero.
-    const std::string almacenar = EditorConfig::relativizarRuta(filePath);
+    const std::string almacenar = RaizAssets::relativizar(filePath);
     size_t len = almacenar.size();
     fileNamePathContentObject->write(reinterpret_cast<const char*>(&len),
                                      sizeof(size_t));
@@ -122,7 +122,7 @@ void Model::deserializeComponent(std::ifstream* fileNamePathContentObject) {
         // Las escenas nuevas persisten la ruta relativa a la raiz de assets;
         // las legacy guardaban la absoluta, que deste se deja intacta.
         const std::string abs =
-            EditorConfig::absolutizarRuta(std::string(filePath));
+            RaizAssets::absolutizar(std::string(filePath));
         strncpy(filePath, abs.c_str(), sizeof(filePath) - 1);
         filePath[sizeof(filePath) - 1] = '\0';
     } else {

@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 
 namespace {
 // Cota del path de textura en disco, igual que Material: el deserializador
@@ -41,7 +41,7 @@ void escribirPath(std::ofstream* file, const std::string& path) {
 }
 
 // Lee el path relativo guardado y lo absolutiza contra la raiz de assets actual
-// (simetrico a EditorConfig::relativizarRuta al guardar). Un path por encima de
+// (simetrico a RaizAssets::relativizar al guardar). Un path por encima de
 // la cota se omite entero para no desalinear el stream.
 void leerPath(std::ifstream* file, std::string& path) {
     std::uint32_t len = 0;
@@ -53,7 +53,7 @@ void leerPath(std::ifstream* file, std::string& path) {
     }
     path.assign(len, '\0');
     if (len > 0) file->read(path.data(), static_cast<std::streamsize>(len));
-    path = EditorConfig::absolutizarRuta(path);
+    path = RaizAssets::absolutizar(path);
 }
 } // namespace
 
@@ -81,7 +81,7 @@ void SpriteRenderer::serializeComponent(std::ofstream* file) {
     file->write(reinterpret_cast<const char*>(uvRect_), sizeof(uvRect_));
     // El path se persiste relativo a la raiz de assets del proyecto (si esta
     // fijada) para que la escena siga valida al mover/renombrar el proyecto.
-    const std::string relativa = EditorConfig::relativizarRuta(rutaTextura_);
+    const std::string relativa = RaizAssets::relativizar(rutaTextura_);
     const std::uint32_t len = static_cast<std::uint32_t>(relativa.size());
     file->write(reinterpret_cast<const char*>(&len), sizeof(len));
     file->write(relativa.data(), static_cast<std::streamsize>(len));

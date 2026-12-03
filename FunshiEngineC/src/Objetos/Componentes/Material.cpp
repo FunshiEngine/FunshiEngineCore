@@ -22,7 +22,7 @@
 #include <cstring>
 #include <iostream>
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 
 namespace {
 // Longitud maxima de path de textura en disco. El deserializador descarta
@@ -72,7 +72,7 @@ void Material::leerPathTextura(std::ifstream* file, std::string& out) {
     file->read(&out[0], static_cast<std::streamsize>(pathLen));
     // Escenas nuevas guardan la ruta relativa a la raiz de assets del
     // proyecto; las legacy guardaban la absoluta, que se deja intacta.
-    out = EditorConfig::absolutizarRuta(out);
+    out = RaizAssets::absolutizar(out);
 }
 
 void Material::serializeComponent(std::ofstream* file) {
@@ -87,10 +87,10 @@ void Material::serializeComponent(std::ofstream* file) {
     // Los paths se persisten relativos a la raiz de assets del proyecto (si
     // esta fijada) para que la escena siga valida al mover/renombrar el
     // proyecto entero.
-    escribirPath(file, EditorConfig::relativizarRuta(diffuseMapPath_));
-    escribirPath(file, EditorConfig::relativizarRuta(specularMapPath_));
-    escribirPath(file, EditorConfig::relativizarRuta(normalMapPath_));
-    escribirPath(file, EditorConfig::relativizarRuta(emissionMapPath_));
+    escribirPath(file, RaizAssets::relativizar(diffuseMapPath_));
+    escribirPath(file, RaizAssets::relativizar(specularMapPath_));
+    escribirPath(file, RaizAssets::relativizar(normalMapPath_));
+    escribirPath(file, RaizAssets::relativizar(emissionMapPath_));
 }
 
 void Material::deserializeComponent(std::ifstream* file) {

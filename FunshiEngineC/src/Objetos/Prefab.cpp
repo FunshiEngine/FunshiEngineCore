@@ -28,7 +28,7 @@
 #include "SimpleObject.h"
 #include "Scenes/EditorController.h"
 #include "ClonadorObjetos.h"
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "Herramientas/TypeUtils.h"
 #include "Objetos/Componentes/ComponentFactory.h"
 #include "Objetos/Componentes/Material.h"
@@ -253,7 +253,7 @@ Prefab::Prefab(const std::string& nombre)
     : nombre_(nombre), rutaArchivo_(rutaParaNombre(nombre)) {}
 
 std::string Prefab::rutaParaNombre(const std::string& nombre) const {
-    fs::path base = EditorConfig::raizAssetsFijada();
+    fs::path base = RaizAssets::ruta();
     fs::path dir = base / "Prefabs";
     fs::create_directories(dir);
     return (dir / (nombre + ".prefab")).string();

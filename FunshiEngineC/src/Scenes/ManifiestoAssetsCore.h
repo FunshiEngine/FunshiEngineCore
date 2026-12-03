@@ -73,11 +73,11 @@ public:
                             std::map<int, EntradaAssets>& entradas);
 
     // Convierte TODOS los paths de una entrada a relativos de la raiz de
-    // assets (EditorConfig::relativizarRuta). Sin raiz fijada son passthrough.
+    // assets (RaizAssets::relativizar). Sin raiz fijada son passthrough.
     static void relativizarEntrada(EntradaAssets& entrada);
 
     // Convierte TODOS los paths de una entrada a absolutos
-    // (EditorConfig::absolutizarRuta). Un path ya absoluto (legacy) se
+    // (RaizAssets::absolutizar). Un path ya absoluto (legacy) se
     // conserva intacto.
     static void absolutizarEntrada(EntradaAssets& entrada);
 

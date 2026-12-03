@@ -709,6 +709,7 @@ add_executable(manifiesto-assets-tests
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
     ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
     ${SRC_DIR}/Scenes/ManifiestoAssetsCore.cpp
+    ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${SRC_DIR}/Configuracion/EditorConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ManifiestoAssetsTests.cpp
 )
@@ -921,6 +922,7 @@ add_executable(configuracion-tests
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
     ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
+    ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${SRC_DIR}/Configuracion/EditorConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/EditorConfigTests.cpp
 )
@@ -1126,6 +1128,7 @@ set_tests_properties(scripts-runtime-tests PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(audio-tests
     ${SRC_DIR}/Audio/AudioEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/AudioEngineTests.cpp
+    ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/EditorConfigStubs.cpp
 )
 target_include_directories(audio-tests PRIVATE ${SRC_DIR})
@@ -1149,6 +1152,7 @@ add_executable(audio-source-tests
     ${SRC_DIR}/Audio/GestorMusica.cpp
     ${SRC_DIR}/Objetos/Componentes/AudioSource.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/AudioSourceTests.cpp
+    ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/EditorConfigStubs.cpp
 )
 target_include_directories(audio-source-tests PRIVATE ${SRC_DIR})

@@ -25,7 +25,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
 #include "Objetos/Componentes/AudioSource.h"
 #include "Objetos/Componentes/Material.h"
@@ -50,7 +50,7 @@ int reescribirPath(const std::string& ruta, const std::string& anterior,
                    const std::function<void(const std::string&)>& asignar) {
     if (ruta.empty()) return 0;
     const std::string recalculada =
-        EditorConfig::reemplazarPrefijoRuta(ruta, anterior, reemplazo);
+        RaizAssets::reemplazarPrefijo(ruta, anterior, reemplazo);
     if (recalculada.empty() || recalculada == ruta) return 0;
     asignar(recalculada);
     return 1;
@@ -71,9 +71,9 @@ struct IndiceAssets {
 
 void construirIndice(IndiceAssets& indice) {
     indice.construido = true;
-    if (!EditorConfig::hayRaizAssets()) return;
+    if (!RaizAssets::fijada()) return;
 
-    const fs::path raiz(EditorConfig::raizAssetsFijada());
+    const fs::path raiz(RaizAssets::ruta());
     std::error_code ec;
     if (!fs::is_directory(raiz, ec) || ec) return;
 
@@ -282,7 +282,7 @@ int RutasReescritura::sanarRutasInexistentes(ListaDE<GameObject*>* objetos) {
     // Sin raiz de assets fijada no hay donde buscar (sin proyecto abierto, o
     // en un contexto que no la fija): no se repara nada y no se avisa.
     if (objetos == nullptr || objetos->isEmpty() ||
-        !EditorConfig::hayRaizAssets())
+        !RaizAssets::fijada())
         return 0;
 
     IndiceAssets indice;

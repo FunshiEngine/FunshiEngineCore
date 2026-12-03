@@ -29,7 +29,7 @@
 #endif
 
 #include "../Scenes/GameScene.h"
-#include "../Configuracion/EditorConfig.h"
+#include "../Configuracion/RaizAssets.h"
 #include "../Configuracion/ProjectPaths.h"
 #include "../Configuracion/RutasLog.h"
 #include "../Exportador/ConfigJuegoExportado.h"
@@ -203,7 +203,7 @@ int EjecutarJuego(int argc, char* argv[]) {
     // cargar, para que se resuelvan contra el directorio del juego y no
     // contra el cwd desde donde se lanzo (que dejaria las mallas sin
     // encontrar y la pantalla en negro).
-    EditorConfig::fijarRaizAssets(dirEjecutable);
+    RaizAssets::fijar(dirEjecutable);
     const std::string sceneBBDD = dirEjecutableConBarra + "scenes/Scene.db";
     const std::string sceneDir = dirEjecutableConBarra + "scenes/SceneDir";
     

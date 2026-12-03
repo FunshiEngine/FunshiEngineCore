@@ -38,7 +38,7 @@
 #include "../Objetos/Componentes/Colliders/EsfereCollider.h"
 #include "../Audio/AudioEngine.h"
 #include "../Audio/GestorMusica.h"
-#include "../Configuracion/EditorConfig.h"
+#include "../Configuracion/RaizAssets.h"
 #include "../Scenes/SceneRegistry.h"
 #include "../Scenes/EditorController.h"
 #include "../Objetos/Prefab.h"
@@ -283,7 +283,7 @@ int serviciosReproducirSonido(const char* ruta, float volumen, bool bucle) {
     // La ruta se resuelve contra la raiz de assets del proyecto (src<nombre>):
     // el script pide "sonidos/disparo.wav" sin saber donde esta el proyecto.
     // Una ruta absoluta se deja tal cual.
-    const std::string archivo = EditorConfig::absolutizarRuta(ruta);
+    const std::string archivo = RaizAssets::absolutizar(ruta);
     const int handle = g_audio->reproducir(archivo, volumen, bucle);
     g_sonidosScript.registrar(handle);
     return handle;
@@ -298,7 +298,7 @@ bool serviciosReproducirMusica(const char* ruta, float volumen, float fundido) {
     if (!g_musica || !ruta) return false;
     // La ruta se resuelve contra la raiz de assets del proyecto (src<nombre>),
     // igual que los efectos de sonido.
-    const std::string archivo = EditorConfig::absolutizarRuta(ruta);
+    const std::string archivo = RaizAssets::absolutizar(ruta);
     return g_musica->reproducir(archivo, volumen, fundido);
 }
 
