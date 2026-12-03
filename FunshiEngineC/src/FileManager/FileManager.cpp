@@ -43,7 +43,6 @@
 #include "FileSystemWatcher.h"
 #include "../GestorDeArchivos/Carpeta.h"
 #include "../Herramientas/PathUtils.h"
-#include "../Herramientas/TreeGUI/TreeGUI.h"
 
 namespace {
 // Busca pre-orden la primera Carpeta cuya ruta completa coincida.
@@ -64,9 +63,15 @@ Carpeta* buscarPreOrden(ArbolEnlazado<File*>* arbol,
     }
     if (arbol->isInternal(current)) {
         Carpeta* encontrado = nullptr;
-        TreeIG::forEachChild((TNodo<File*>*)current, [&](Position<File*>* hijo) {
-            if (!encontrado) encontrado = buscarPreOrden(arbol, hijo, ruta);
-        });
+        // Recorrido directo de los hijos (sin TreeGUI, que es de GUI): el
+        // FileManager no depende de ImGui ni del explorador dibujado.
+        ListaDE<TNodo<File*>*>* hijos = ((TNodo<File*>*)current)->getChilds();
+        Position<TNodo<File*>*>* hijo = hijos->first();
+        while (hijo) {
+            if (!encontrado)
+                encontrado = buscarPreOrden(arbol, hijo->getElement(), ruta);
+            hijo = (hijo != hijos->last()) ? hijos->next(hijo) : nullptr;
+        }
         return encontrado;
     }
     return nullptr;
