@@ -52,6 +52,15 @@ list(REMOVE_ITEM SOURCES
 # El backend CEF exige C++20 (headers de CEF) y el motor compila en C++17, asi
 # que vive en su propia unidad/target (funshi_webui_cef) y no entra en la GLOB.
 list(REMOVE_ITEM SOURCES ${SRC_DIR}/WebUI/BackendCef.cpp)
+# S7: el backend de ImGui de render pertenece a la variante. Por defecto Core
+# compila el nulo; si la variante aporta el suyo (p. ej. BackendImGui.cpp de
+# OpenGL/Vulkan) lo pasa en FUNSHI_IMGUI_BACKEND_SOURCES y el nulo NO entra.
+list(REMOVE_ITEM SOURCES ${SRC_DIR}/ImGui/BackendImGuiNulo.cpp)
+if(FUNSHI_IMGUI_BACKEND_SOURCES)
+    list(APPEND SOURCES ${FUNSHI_IMGUI_BACKEND_SOURCES})
+else()
+    list(APPEND SOURCES ${SRC_DIR}/ImGui/BackendImGuiNulo.cpp)
+endif()
 # Renderers que todavia no estan adaptados al contrato de render: la pasada de
 # particulas y la vista previa de material conservan API de la linea OpenGL
 # anterior (GestorShaders/TextureGL/batches propios) y hoy nadie los instancia.

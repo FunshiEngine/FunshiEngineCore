@@ -37,6 +37,7 @@
 #include "../Ventana.h"
 #include "../Input/EditorInput.h"
 #include "../Rendering/Backend/IRenderBackend.h"
+#include "../Rendering/Backend/ComposicionBackend.h"
 #include "../Behaviour/ScriptRuntime.h"
 #include "../States/ApplicationStateMachine.h"
 #include "../States/OrquestadorEstadoGUI.h"
@@ -137,13 +138,21 @@ int EjecutarJuego(int argc, char* argv[]) {
     std::string rutaLog = redirigirSalidaALog(argc > 0 ? argv[0] : nullptr);
     (void)rutaLog;
 
-    // 2. Registrar el callback de errores de GLFW antes de crear la ventana.
+    // 2. Punto de composicion del backend (S6). El juego exportado enlaza la
+    // variante; sin ella se usa el nulo para no impedir el arranque.
+    auto fabricaBackend =
+        Rendering::Backend::crearFabricaBackendDelEjecutable();
+    Rendering::Backend::instalarBackend(fabricaBackend->crear());
+    std::cout << "[render] Fabrica de backend: " << fabricaBackend->id()
+              << std::endl;
+
+    // 3. Registrar el callback de errores de GLFW antes de crear la ventana.
     // Ventana::initVentana llama a glfwInit(); no se duplica aqui.
     glfwSetErrorCallback([](int error, const char* desc) {
         std::cerr << "[GLFW] error " << error << ": " << desc << '\n';
     });
 
-    // 3. Crear ventana (Ventana llama a glfwInit internamente y crea la
+    // 4. Crear ventana (Ventana llama a glfwInit internamente y crea la
     // ventana y sus eventos; la superficie grafica la crea el backend).
     Ventana* auxVentana = new Ventana();
     auxVentana->initVentana();

@@ -50,6 +50,7 @@
 #include "../src/Ventana.h"
 #include "../src/Input/EditorInput.h"
 #include "../src/Rendering/Backend/IRenderBackend.h"
+#include "../src/Rendering/Backend/ComposicionBackend.h"
 #include "../src/Diagnosticos/RegistroDiagnosticos.h"
 #include "../src/ExcepcionesCPP/RuntimeException.h"
 #ifdef FUNSHI_CEF
@@ -61,6 +62,7 @@
 #include <ctime>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <typeinfo>
 #include <utility>
 #include <filesystem>
@@ -307,6 +309,15 @@ static int EjecutarMotor(int argc, char* argv[])
     inicio.proyecto = proyectoCLI;
     inicio.mensaje = "Editor iniciado";
     RegistroDiagnosticos::global().registrar(std::move(inicio));
+
+    // Punto de composicion (S6): el ejecutable elige el backend concreto. Sin
+    // una variante enlazada, Core monta el nulo para que el editor arranque
+    // aunque no haya API grafica implementada.
+    auto fabricaBackend =
+        Rendering::Backend::crearFabricaBackendDelEjecutable();
+    Rendering::Backend::instalarBackend(fabricaBackend->crear());
+    std::cout << "[render] Fabrica de backend: " << fabricaBackend->id()
+              << std::endl;
 
     Ventana* auxVentana = new Ventana();
     auxVentana->initVentana();
