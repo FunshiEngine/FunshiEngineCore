@@ -124,7 +124,9 @@ int ejecutar(const OpcionesRuntime& opciones,
     MotorImGui::init(window, true);
 
     // GameScene sin GUIManager: nucleo de render, fisica, scripts e input.
-    GameScene* scene = new GameScene(nullptr);
+    GameScene* scene = new GameScene();
+    // El runtime dibuja el HUD de las interfaces de juego sobre la escena.
+    scene->setHUDJuegoVisible(true);
 
     const std::string dirEjecutable = ProjectPaths::directorioEjecutable();
     std::string nombreProyecto = opciones.proyecto;

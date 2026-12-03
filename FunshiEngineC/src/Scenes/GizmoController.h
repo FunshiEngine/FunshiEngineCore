@@ -29,7 +29,6 @@ class CameraComponent;
 class EditorController;
 class GameObject;
 class SceneRegistry;
-class SceneSelectedInterface;
 class Transform;
 class TransformComando;
 
@@ -70,7 +69,6 @@ private:
 
     EditorController* controlador_ = nullptr;
     SceneRegistry* registro_ = nullptr;
-    SceneSelectedInterface* seleccion_ = nullptr;
 
     // El puntero no es const porque los getters del Transform (getTranslatef,
     // getRotatef, getScalef) no son const en el componente.
@@ -79,11 +77,12 @@ private:
                                       const EstadoTransform& b);
 
 public:
-    // Inyeccion explicita: el EditorController (gizmo target/comandos), el
-    // SceneRegistry (para el TransformComando) y la seleccion (lectura/escritura
-    // del objeto seleccionado). Todos viven mientras exista la escena.
-    GizmoController(EditorController* controlador, SceneRegistry* registro,
-                    SceneSelectedInterface* seleccion) noexcept;
+    // Inyeccion explicita: el EditorController (seleccion, gizmo target y
+    // comandos) y el SceneRegistry (para el TransformComando). La seleccion se
+    // lee/escribe en el EditorController, unica fuente de verdad: el gizmo ya
+    // no depende de la ventana de jerarquia (GUI) para saber que hay elegido.
+    GizmoController(EditorController* controlador,
+                    SceneRegistry* registro) noexcept;
     // Definido fuera de linea en el cpp: destruye el arrastreComando_
     // (unique_ptr<TransformComando>) con el tipo completo.
     ~GizmoController();

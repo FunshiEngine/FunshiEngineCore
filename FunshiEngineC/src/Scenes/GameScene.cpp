@@ -20,11 +20,6 @@
 #include "CameraFrameSafety.h"
 #include "SiembraEscena.h"
 
-#include "../GUIManager/GUIManager.h"
-#include "../Events/EditorEventBus.h"
-#include "../GUI/SceneGUI/SceneMenuBarInterface.h"
-#include "../GUI/SceneGUI/SceneSelectedInterface.h"
-#include "../GUI/WindowNames.h"
 #include "../Objetos/Componentes/CameraComponent.h"
 #include "../Fisicas/PhysicsEngine.h"
 #include "../Fisicas/ContactoFisico.h"
@@ -78,9 +73,8 @@
 static constexpr float kOverlayProgresoMin = 0.7f;
 static constexpr float kOverlayResultadoSeg = 2.2f;
 
-GameScene::GameScene(GUIManager* manager)
-    : managerGUI(manager),
-      sceneRegistry(std::make_unique<SceneRegistry>()),
+GameScene::GameScene()
+    : sceneRegistry(std::make_unique<SceneRegistry>()),
       phisics(std::make_unique<PhysicsEngine>()),
       assetManager(
           std::make_unique<AssetManager>(std::make_unique<AssimpMeshLoader>())),
@@ -104,34 +98,17 @@ GameScene::GameScene(GUIManager* manager)
     // suena. La variante instala su backend real si lo tiene.
     musicaBackend = std::make_unique<NullMusicaBackend>();
     gestorMusica = std::make_unique<GestorMusica>(*musicaBackend);
-    // En modo runtime (exportación de juego) managerGUI es nullptr: no hay
-    // selecteableGUI, menuBarGUI ni gizmo. Solo se inicializa lo necesario
-    // para el juego: física, render, scripts, audio.
-    if (managerGUI) {
-        selecteableGUI = managerGUI->getSelecteableGUI();
-        gizmoController_ = std::make_unique<GizmoController>(editorController.get(),
-                                                             sceneRegistry.get(),
-                                                             selecteableGUI);
-        managerGUI->bindScene(sceneRegistry.get(), editorController.get(), &events,
-                              [this]() { return getDimensionProyecto(); });
-        managerGUI->setAudioEngine(audioEngine.get());
-    }
+    // El gizmo es una herramienta del editor, pero no depende de GUIManager:
+    // lee y escribe la seleccion en el EditorController. Se crea siempre (es
+    // barato) y el modo Juego lo apaga en cada frame.
+    gizmoController_ = std::make_unique<GizmoController>(editorController.get(),
+                                                         sceneRegistry.get());
     // El controlador restringe los cuerpos al plano cuando el proyecto es 2D;
     // lee la dimension viva de la escena por este proveedor.
     editorController->setDimensionProvider(
         [this]() { return getDimensionProyecto(); });
     asegurarGrilla();
     configurarResolverObjetosScripts();
-    if (managerGUI) {
-        menuBarGUI = managerGUI->getMenuBarGUI(&start);
-        if (menuBarGUI) {
-            menuBarGUI->setPausa(&simulacionPausada);
-            menuBarGUI->setModoJuego(&modoJuego);
-        }
-        // El menu del editor alterna LOCAL/GLOBAL del gizmo editando este mismo
-        // bool (mismo patron que el boton play/stop con toggleBool).
-        if (menuBarGUI) menuBarGUI->setGizmoGlobal(gizmoController_->direccionGizmoGlobal());
-    }
     // El renderer resuelve la textura de cada Material con el cache de imagenes
     // de la escena (un solo decode por archivo, imagen compartida).
     sceneRenderer->setTextureManager(textureManager.get());
@@ -150,7 +127,6 @@ GameScene::~GameScene() {
     // defensiva (contexto GL vivo).
     if (sceneRenderer) sceneRenderer->destruir();
     if (editorController) editorController->clearScene();
-    if (selecteableGUI) selecteableGUI->bindScene(nullptr, nullptr, nullptr);
 }
 
 void GameScene::configurarProyecto(const std::string& nombreProyecto) {
@@ -426,12 +402,7 @@ bool GameScene::restaurarSnapshotSimulacion() {
                           (std::filesystem::path(directorioSnapshot_) / "Scene")
                               .string());
     if (editorController) editorController->registerSceneRigidBodies();
-    if (selecteableGUI) {
-        selecteableGUI->bindScene(sceneRegistry.get(), editorController.get(),
-                                   &events);
-        selecteableGUI->setReturnableEntity(nullptr);
-    }
-    if (managerGUI) managerGUI->removeSettingsGUI();
+    if (alReconstruirEscena_) alReconstruirEscena_();
     requestedActiveCamera = nullptr;
     activeCameraObject = nullptr;
     activeCamera = nullptr;
@@ -508,10 +479,7 @@ void GameScene::loadScene(const std::string& pathTxt, const std::string& semiPat
         // cuerpo no se registra en el mundo. Aqui se reconstruye la shape con
         // los vertices recien cargados y se registra el cuerpo.
         if (editorController) editorController->registerSceneRigidBodies();
-        if (selecteableGUI)
-            selecteableGUI->bindScene(sceneRegistry.get(), editorController.get(),
-                                       &events);
-        if (managerGUI) managerGUI->removeSettingsGUI();
+        if (alReconstruirEscena_) alReconstruirEscena_();
         // Las escenas viejas no guardan el objeto "Grilla": se crea sobre la
         // marcha si falta, conservando la visibilidad por defecto.
         asegurarGrilla();
@@ -743,43 +711,6 @@ GameObject* GameScene::agregarCamaraEnVistaActiva() {
     return creada;
 }
 
-void GameScene::GUI() {
-    // En modo runtime (juego exportado sin editor), no hay GUI del editor
-    if (!managerGUI) return;
-    
-    auto* gameObjects = getGameObjectsScene();
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, menuActivo ? 1.0f : 0.0f);
-    ImGui::BeginDisabled(!menuActivo);
-    ImGui::BeginDisabled(modoJuego);
-    selecteableGUI->printGUI();
-    if (gameObjects->isElement(selecteableGUI->getReturnableEntity())) {
-        SettingsObjectInterface* settings =
-            managerGUI->getSettingGUI(selecteableGUI->getReturnableEntity());
-        if (settings) {
-            settings->setMostrarVisualesDepuracion(!modoJuego);
-            settings->printGUI();
-        }
-    }
-    pintarViewportsGUI();
-    pintarVentanaCamaras();
-    pintarVistaInterfaz();
-    if (managerGUI) managerGUI->getStatusBarGUI()->printGUI();
-    ImGui::EndDisabled();
-    menuBarGUI->printGUI();
-    if (TerminalInterface* terminal = managerGUI->getTerminalGUI())
-        terminal->printGUI();
-    // Taller de efectos (animaciones y particulas): como el terminal, queda
-    // disponible mientras la GUI del editor este activa.
-    if (AnimacionesParticulasInterface* tallerEfectos =
-            managerGUI->getAnimacionesParticulasGUI())
-        tallerEfectos->printGUI();
-    // El overlay de las interfaces de juego (HUD) se dibuja aparte en
-    // pintarInterfacesJuego(), porque tambien corre en el juego exportado,
-    // donde no existe la GUI del editor.
-    ImGui::EndDisabled();
-    ImGui::PopStyleVar();
-}
-
 void GameScene::pintarInterfacesJuego() {
     // Recoleccion de TODAS las interfaces activas de la escena, ordenadas por z,
     // tambien en el juego exportado (sin GUI del editor): una escena con varias
@@ -817,251 +748,6 @@ void GameScene::pintarInterfacesJuego() {
         dibujo->AddImage(vista->handleImGui, ImVec2(x, y),
                          ImVec2(x + vista->ancho, y + vista->alto));
     }
-}
-
-void GameScene::pintarVistaInterfaz() {
-    GameObject* seleccionado =
-        editorController ? editorController->getSelectedObject() : nullptr;
-    InterfaceComponent* interfaz =
-        seleccionado ? seleccionado->getComponent<InterfaceComponent>() : nullptr;
-    if (!seleccionado || !interfaz || interfaz->getRutaHtml().empty()) return;
-
-    // Sincronizar la vista del objeto seleccionado para el preview del editor,
-    // de modo que la textura web este disponible en la ventana dockable.
-    const ImGuiIO& io = ImGui::GetIO();
-    std::vector<InterfaceComponent*> uno{interfaz};
-    vistasWebUI_.sincronizar(uno,
-                             static_cast<int>(io.DisplaySize.x),
-                             static_cast<int>(io.DisplaySize.y),
-                             deltaTime,
-                             nullptr);
-
-    if (!ImGui::Begin(WindowNames::VistaInterfaz)) {
-        ImGui::End();
-        return;
-    }
-
-    const VistaWebUI* vistaSoloLectura = vistasWebUI_.buscar(interfaz);
-    if (!vistaSoloLectura || !vistaSoloLectura->cargada) {
-        ImGui::Text("Cargando %s ...", interfaz->getRutaHtml().c_str());
-        ImGui::End();
-        return;
-    }
-    if (!vistaSoloLectura->error.empty()) {
-        ImGui::Text("Error: %s", vistaSoloLectura->error.c_str());
-        ImGui::End();
-        return;
-    }
-    if (!vistaSoloLectura->handleImGui || vistaSoloLectura->ancho <= 0 ||
-        vistaSoloLectura->alto <= 0) {
-        ImGui::Text("Esperando textura del motor web (%s)...",
-                    interfaz->getRutaHtml().c_str());
-        ImGui::End();
-        return;
-    }
-    const int anchoVista = vistaSoloLectura->ancho;
-    const int altoVista = vistaSoloLectura->alto;
-    void* texturaImGui = vistaSoloLectura->handleImGui;
-
-    const float anchoDisponible = ImGui::GetContentRegionAvail().x;
-    const float escala =
-        anchoDisponible > 0 ? anchoDisponible / static_cast<float>(anchoVista)
-                            : 1.0f;
-    const ImVec2 tamano(anchoDisponible > 0 ? anchoDisponible
-                                            : static_cast<float>(anchoVista),
-                        static_cast<float>(altoVista) * escala);
-    const ImVec2 origen = ImGui::GetCursorScreenPos();
-    ImGui::Image(static_cast<ImTextureID>(
-                     reinterpret_cast<std::intptr_t>(texturaImGui)),
-                 tamano);
-
-    // Input local: el clic/rueda sobre la preview se reenvia a la vista en sus
-    // coordenadas (origen arriba-izquierda). El foco sigue al raton: entrar en
-    // la imagen activa la vista, salir la desactiva.
-    VistaWebUI* vista = vistasWebUI_.buscar(interfaz);
-    if (!vista) {
-        ImGui::End();
-        return;
-    }
-    if (ImGui::IsItemHovered()) {
-        const ImVec2 raton = ImGui::GetIO().MousePos;
-        const int lx = static_cast<int>((raton.x - origen.x) / escala);
-        const int ly = static_cast<int>((raton.y - origen.y) / escala);
-        WebUIRuntime::foco(*vista, true);
-        WebUIRuntime::ratonMover(*vista, lx, ly);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-            WebUIRuntime::ratonBoton(*vista, 0, true);
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-            WebUIRuntime::ratonBoton(*vista, 0, false);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-            WebUIRuntime::ratonBoton(*vista, 1, true);
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
-            WebUIRuntime::ratonBoton(*vista, 1, false);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-            WebUIRuntime::ratonBoton(*vista, 2, true);
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
-            WebUIRuntime::ratonBoton(*vista, 2, false);
-        const float rueda = ImGui::GetIO().MouseWheel;
-        if (rueda != 0.0f) WebUIRuntime::ratonRueda(*vista, rueda);
-    } else if (ImGui::IsItemDeactivated()) {
-        WebUIRuntime::foco(*vista, false);
-    }
-
-    ImGui::End();
-}
-
-void GameScene::pintarViewportsGUI() {
-    if (!sceneRenderer) return;
-    const auto& targets = sceneRenderer->viewportTargets();
-    const auto& objetos = sceneRenderer->viewportObjects();
-    for (size_t index = 0; index < targets.size(); ++index) {
-        RenderTarget* target = targets[index].get();
-        GameObject* objeto = objetos[index];
-        if (!target || !objeto) continue;
-
-        char title[96];
-        // "##<id camara>" oculta el sufijo del id de la ventana (el titulo se
-        // ve "Vista previa: <nombre>") y da un ID ESTABLE a ImGui: renombrar la
-        // camara o tener dos con el mismo nombre ya no crea una ventana nueva
-        // ni pierde la posicion/dock guardados en el imgui.ini del proyecto
-        // (antes, "Vista previa: %s" hacia que cada rename mudara el id y la
-        // ventana saltara de lugar).
-        std::snprintf(title, sizeof(title), "Vista previa: %s##%d",
-                      objeto->inputName[0] != '\0' ? objeto->inputName
-                                                   : "Camara",
-                      static_cast<int>(objeto->getId()));
-
-        ImGui::SetNextWindowSize(
-            ImVec2(static_cast<float>(target->getWidth()) + 16.f,
-                   static_cast<float>(target->getHeight()) + 38.f),
-            ImGuiCond_Once);
-        ImGui::Begin(title);
-        // La textura del FBO tiene origen abajo-izquierda; se voltea el UV
-        // vertical ("v" invertida) para que la vista previa no quede dada
-        // vuelta. La GUI no ve handles concretos: pide al backend el descriptor
-        // opaco (en GL el GLuint viaja como puntero = ImTextureID).
-        const void* imguiTex = Rendering::Backend::activeBackend()
-                                   .imguiTextureId(target->getColorTexture());
-        ImGui::Image(
-            static_cast<ImTextureID>(reinterpret_cast<std::intptr_t>(imguiTex)),
-            ImVec2(static_cast<float>(target->getWidth()),
-                   static_cast<float>(target->getHeight())),
-            ImVec2(0.f, 1.f), ImVec2(1.f, 0.f));
-
-        // Drag & drop: .prefab -> instanciar; .obj -> crear objeto con Model
-        // Usa InvisibleButton superpuesto para crear zona de drop válida
-        ImGui::InvisibleButton(("##ViewportDropTarget" + std::to_string(index)).c_str(),
-                               ImVec2(static_cast<float>(target->getWidth()),
-                                      static_cast<float>(target->getHeight())));
-        if (ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ARCHIVO_PATH")) {
-                const char* path = static_cast<const char*>(payload->Data);
-                if (path && editorController) {
-                    std::string pathStr(path);
-                    std::cout << "[DEBUG Viewport] Drag-drop received: " << pathStr << std::endl;
-                    if (pathStr.size() >= 7 && pathStr.substr(pathStr.size() - 7) == ".prefab") {
-                        // Instanciar prefab
-                        std::string nombre = std::filesystem::path(pathStr).stem().string();
-                        if (auto* prefabLib = editorController->getPrefabLibrary()) {
-                            if (Prefab* prefab = prefabLib->obtener(nombre)) {
-                                GameObject* instancia = prefab->instanciar(editorController.get(), nullptr);
-                                if (instancia) editorController->selectObject(instancia);
-                            }
-                        }
-                    } else if (pathStr.size() >= 4 && pathStr.substr(pathStr.size() - 4) == ".obj") {
-                        // Crear objeto con Model component
-                        auto obj = std::make_unique<SimpleObject>();
-                        std::string nombre = std::filesystem::path(pathStr).stem().string();
-                        std::snprintf(obj->inputName, sizeof(obj->inputName), "%s", nombre.c_str());
-                        GameObject* creado = editorController->createGameObject(std::move(obj), nullptr);
-                        if (creado) {
-                            auto* model = new Model();
-                            model->setAssetManager(editorController->getAssetManager());
-                            model->setPath(pathStr);
-                            creado->addComponent(std::unique_ptr<Component>(model));
-                            editorController->selectObject(creado);
-                        }
-                    }
-                }
-            }
-            ImGui::EndDragDropTarget();
-        }
-        ImGui::End();
-    }
-}
-
-// Ventana unica para colocar camaras: crear una nueva (en la vista activa),
-// elegir cual se usa para navegar/ver, prender o apagar su vista previa y
-// eliminar. Ventana de inicio de la Fase 2: con "Agregar camara" aparece
-// automaticamente la vista previa de cada camara.
-void GameScene::pintarVentanaCamaras() {
-    if (!ImGui::Begin(WindowNames::CameraList, &ventanaCamarasAbierta)) {
-        ImGui::End();
-        return;
-    }
-
-    if (ImGui::Button("Agregar camara")) {
-        agregarCamaraEnVistaActiva();
-    }
-    ImGui::SameLine();
-    ImGui::TextUnformatted(
-        "Crea una camara en la vista activa y abre su vista previa.");
-
-    ImGui::Separator();
-
-    auto* gameObjects = getGameObjectsScene();
-    if (gameObjects && !gameObjects->isEmpty()) {
-        Position<GameObject*>* pos = gameObjects->first();
-        while (pos && pos->getElement()) {
-            GameObject* objeto = pos->getElement();
-            if (CameraComponent* camara =
-                    objeto->getComponent<CameraComponent>()) {
-                const std::string nombre =
-                    objeto->inputName[0] ? objeto->inputName : "Camara";
-                const bool esActiva =
-                    objeto == requestedActiveCamera ||
-                    (requestedActiveCamera == nullptr &&
-                     objeto == activeCameraObject);
-
-                ImGui::PushID(static_cast<int>(objeto->getId()));
-                if (ImGui::Selectable(nombre.c_str(), esActiva)) {
-                    setActiveCamera(objeto);
-                    // "Usar" una camara publica el cambio en el bus de GUI: la
-                    // fachada (GUIManager) selecciona el objeto para el
-                    // inspector y los demas suscriptores reaccionan sin que la
-                    // escena conozca a las ventanas.
-                    if (managerGUI) {
-                        EditorEvent ev;
-                        ev.type = EditorEventType::CamaraActivaCambio;
-                        ev.camara = objeto;
-                        managerGUI->getEditorEventBus()->publish(ev);
-                    }
-                }
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Usar esta camara (navegacion + vista)");
-                }
-
-                bool pintar = camara->getPintar();
-                if (ImGui::Checkbox("Vista previa", &pintar)) {
-                    camara->setPintar(pintar);
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Eliminar")) {
-                    GameObject* objetivo = objeto;
-                    if (objetivo == requestedActiveCamera)
-                        requestedActiveCamera = nullptr;
-                    if (editorController) editorController->deleteGameObject(objetivo);
-                    ImGui::PopID();
-                    break; // la lista se muto; se cierra el paso por el frame
-                }
-                ImGui::PopID();
-            }
-            pos = (pos != gameObjects->last()) ? gameObjects->next(pos)
-                                               : nullptr;
-        }
-    }
-
-    ImGui::End();
 }
 
 void GameScene::update(float value) {
@@ -1240,13 +926,6 @@ void GameScene::update(float value) {
         if (overlayResultadoTimer_ <= 0.0f) overlayResultadoVisible_ = false;
     }
 
-    // Publicar el estado de la compilacion para la barra "Estado" (se dibuja
-    // al final del frame, por eso el "Mostrar" de la cola es visible).
-    if (managerGUI)
-        managerGUI->getStatusBarGUI()->setEstadoCompilacion(
-            compilacionEnCurso_, cargaActual_, cargaHecha_, cargaTotal_,
-            resultadosCarga_, overlayProgresoVisible_,
-            overlayResultadoVisible_);
     inputScripts.avanzarFrame();
 }
 
@@ -1476,14 +1155,10 @@ void GameScene::gameScene() {
         gizmoController_->apagar();
     }
 
-    GUI();
-    // El overlay HUD de las interfaces de juego solo se dibuja en el juego
-    // exportado (sin GUI del editor). En el editor, cada interfaz se previsualiza
-    // unicamente en la ventana dockable "Vista de interfaz" (pintarVistaInterfaz)
-    // para no tapar la GUI del editor con un overlay a pantalla completa.
-    if (!managerGUI) {
-        pintarInterfacesJuego();
-    }
+    // El overlay HUD de las interfaces de juego solo se dibuja en el runtime
+    // (juego exportado); en el editor se previsualiza en una ventana dockable
+    // para no tapar los paneles con un overlay a pantalla completa.
+    if (hudJuegoVisible_) pintarInterfacesJuego();
 
     if (!CameraFrameSafety::validarCamara(sceneRegistry.get(),
                                           activeCameraObject, camara)) {
@@ -1501,10 +1176,29 @@ void GameScene::gameScene() {
             io, camara, getDimensionProyecto() == DimensionProyecto::DosD);
 }
 
+void GameScene::conectarEditor(
+    std::function<void()> alReconstruirEscena,
+    std::function<void(const std::string&)> mensaje) {
+    alReconstruirEscena_ = std::move(alReconstruirEscena);
+    mensajeSink_ = std::move(mensaje);
+}
+
+void GameScene::desconectarEditor() {
+    alReconstruirEscena_ = nullptr;
+    mensajeSink_ = nullptr;
+}
+
+bool* GameScene::direccionGizmoGlobal() noexcept {
+    if (!gizmoController_) {
+        static bool fallback = false;
+        return &fallback;
+    }
+    return gizmoController_->direccionGizmoGlobal();
+}
+
 void GameScene::mostrarMensaje(const std::string& mensaje) {
-    if (!managerGUI) return;
-    if (StatusBarInterface* barra = managerGUI->getStatusBarGUI())
-        barra->mostrarMensaje(mensaje);
+    // La escena no conoce la barra de estado: el editor inyecta el sink.
+    if (mensajeSink_) mensajeSink_(mensaje);
 }
 
 void GameScene::setGizmoOperation(OperacionGizmo operation) {
@@ -1599,5 +1293,5 @@ bool GameScene::isEditorActivo() const {
 }
 
 void GameScene::clearSelection() {
-    if (selecteableGUI) selecteableGUI->setReturnableEntity(nullptr);
+    if (editorController) editorController->clearSelection();
 }

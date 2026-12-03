@@ -27,6 +27,7 @@
 #endif
 
 #include "../src/Scenes/GameScene.h"
+#include "../src/GUI/SceneGUI/EditorSceneView.h"
 #include "../src/Scenes/OperacionGizmo.h"
 #include "../src/Audio/AudioEngine.h"
 #include "../src/GUIManager/GUIManager.h"
@@ -323,7 +324,10 @@ static int EjecutarMotor(int argc, char* argv[])
     auxVentana->initVentana();
     GLFWwindow* window = auxVentana->getWindow();
     GUIManager* managerOfGUI = new GUIManager(window);
-    GameScene* scene = new GameScene(managerOfGUI);
+    GameScene* scene = new GameScene();
+    // La vista de editor engancha la escena al GUIManager y dibuja los paneles
+    // que la acompanan (jerarquia, inspector, vistas previas y camaras).
+    EditorSceneView editorView(*managerOfGUI, *scene);
     MenuGUI* mainMenu = managerOfGUI->getMenuGUI();
     TreeFilesInterface* treeFilesInterface = managerOfGUI->getTreeFilesGUI();
     ContentFolderInterface* contentFolderInterface = managerOfGUI->getContentFolderGUI();
@@ -808,6 +812,7 @@ static int EjecutarMotor(int argc, char* argv[])
                 ImGui::EndDisabled();
                 ImGui::PopStyleVar();
                 scene->gameScene();
+                editorView.frame();
                 managerOfGUI->getDockSpaceGUI()->repararVentanasFlotantes();
             }
             // El estado abierto/cerrado del menu de inicio lo gobierna el
