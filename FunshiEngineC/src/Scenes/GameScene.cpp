@@ -58,7 +58,8 @@
 #include "../Objetos/Componentes/AudioSource.h"
 #include "../Objetos/Componentes/Musica.h"
 #include "../Objetos/Componentes/InterfaceComponent.h"
-#include "../Configuracion/EditorConfig.h"
+#include "../Configuracion/ProjectManager.h"
+#include "../Configuracion/ProjectPaths.h"
 #include "GizmoController.h"
 #include "InterfacesJuego.h"
 #include "../WebUI/WebUIRuntime.h"
@@ -153,10 +154,16 @@ GameScene::~GameScene() {
 }
 
 void GameScene::configurarProyecto(const std::string& nombreProyecto) {
-    EditorConfig::asegurarEstructuraProyecto(nombreProyecto);
+    // Estructura del proyecto en disco: ProjectManager es Core y no arrastra
+    // las preferencias del editor. La escena la usan tanto el editor como el
+    // juego exportado.
+    ProjectManager::asegurarEstructuraBase();
+    const std::string nombre =
+        nombreProyecto.empty() ? "Nuevo Proyecto" : nombreProyecto;
+    ProjectManager::crearProyecto(nombre);
     // Re-escanea Sonidos/ del proyecto: limpia el registro y lo repuebla por
     // nombre (los widgets de AudioSource hablan por nombre, no ruta).
-    clipsAudio.configurarCarpeta(EditorConfig::directorioSonidos(nombreProyecto),
+    clipsAudio.configurarCarpeta(ProjectPaths::directorioSonidos(nombre),
                                  audioEngine.get());
 }
 
