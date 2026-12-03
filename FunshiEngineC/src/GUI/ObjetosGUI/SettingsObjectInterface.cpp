@@ -36,6 +36,7 @@
 #include "Skybox/SettingsSkybox.h"
 #include "Sprite/SettingsSpriteRenderer.h"
 #include "../../Objetos/Componentes/CatalogoComponentes.h"
+#include "CatalogoPaneles.h"
 #include "../../Objetos/PrefabLibrary.h"
 #include "../../Objetos/Prefab.h"
 #include "../../Objetos/GameObject.h"
@@ -232,7 +233,7 @@ void SettingsObjectInterface::crearSettingsFaltantes() {
 	if (!object) return;
 	const int creadosAntes = listaDESettingsComponent->tam();
 
-	ContextoPanel contexto;
+	CatalogoPaneles::ContextoPanel contexto;
 	contexto.object = object;
 	contexto.editor = editor;
 	contexto.audio = audioMotor;
@@ -245,7 +246,7 @@ void SettingsObjectInterface::crearSettingsFaltantes() {
 		// que el orden de los paneles sea estable y definido en un solo lugar.
 		for (const DescriptorComponente& descriptor :
 		     CatalogoComponentes::instancia().descriptores()) {
-			if (!descriptor.crearPanel) continue;
+			if (!CatalogoPaneles::instancia().tiene(descriptor.nombre)) continue;
 			Position<Component*>* posicion = componentes->first();
 			while (posicion != nullptr) {
 				Component* componente = posicion->getElement();
@@ -253,7 +254,8 @@ void SettingsObjectInterface::crearSettingsFaltantes() {
 				    demangle(typeid(*componente).name()) == descriptor.nombre &&
 				    !tieneSettingsPara(componente)) {
 					std::unique_ptr<SettingsComponent> panel =
-					    descriptor.crearPanel(componente, object, contexto);
+					    CatalogoPaneles::instancia().crear(
+					        descriptor.nombre, componente, object, contexto);
 					if (panel)
 						listaDESettingsComponent->addLast(panel.release());
 				}

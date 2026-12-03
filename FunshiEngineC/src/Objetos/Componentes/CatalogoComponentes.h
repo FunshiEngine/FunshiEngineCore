@@ -27,10 +27,6 @@
 
 class Component;
 class GameObject;
-class SettingsComponent;
-class EditorController;
-class AudioEngine;
-class IPreviewMaterial;
 
 // Dimension del proyecto en la que un componente tiene sentido. El menu de
 // "agregar componente" solo ofrece los que aplican a la dimension vigente;
@@ -54,19 +50,6 @@ inline bool dimensionesIncluyen(DimensionesComponente d, DimensionProyecto p) {
         return true;
     }
 }
-
-// Contexto que necesitan los paneles para construirse: el objeto y los
-// servicios que la escena inyecta (editor para undo/redo y colliders, audio
-// para la prueba de reproduccion, dimension para ocultar/limitar opciones).
-struct ContextoPanel {
-    GameObject* object = nullptr;
-    EditorController* editor = nullptr;
-    AudioEngine* audio = nullptr;
-    DimensionProyecto dimension = DimensionProyecto::TresD;
-    // Vista previa de material (la esfera de muestra). Puede ser nullptr:
-    // entonces el panel del material se dibuja sin vista previa.
-    IPreviewMaterial* preview = nullptr;
-};
 
 struct DescriptorComponente {
     // Nombre demangle del tipo (typeid().name()); es la clave del catalogo y
@@ -95,11 +78,6 @@ struct DescriptorComponente {
     std::string requisito;
     // Crea el componente; nullptr si el requisito no se cumple.
     std::function<std::unique_ptr<Component>(GameObject&)> crear;
-    // Crea el panel del inspector para un componente ya presente; vacio si el
-    // componente no tiene panel.
-    std::function<std::unique_ptr<SettingsComponent>(Component*, GameObject*,
-                                                     const ContextoPanel&)>
-        crearPanel;
 };
 
 // Catalogo unico de tipos de componente del motor. El campo se evalua una sola
