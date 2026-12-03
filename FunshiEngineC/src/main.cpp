@@ -27,6 +27,7 @@
 #endif
 
 #include "../src/Scenes/GameScene.h"
+#include "../src/Scenes/OperacionGizmo.h"
 #include "../src/Audio/AudioEngine.h"
 #include "../src/GUIManager/GUIManager.h"
 #include "../src/Configuracion/EditorConfig.h"
@@ -423,7 +424,8 @@ static int EjecutarMotor(int argc, char* argv[])
     scene->setVentanaCamarasAbierta(editorConfig.datos().ventanaCamarasAbierta);
     scene->setSensibilidadMovimientoCamara(
         editorConfig.datos().sensibilidadMovimientoCamara);
-    scene->setGizmoOperation(editorConfig.datos().gizmoOperacion);
+    scene->setGizmoOperation(
+        operacionDesdeNumero(editorConfig.datos().gizmoOperacion));
     scene->setGizmoGlobal(editorConfig.datos().gizmoGlobal);
     scene->setApariencia(editorConfig.datos().apariencia);
     scene->setSensibilidadCamara(editorConfig.datos().sensibilidadCamara);
@@ -587,7 +589,8 @@ static int EjecutarMotor(int argc, char* argv[])
                 mainMenu->setVolumenMaestro(cfg.volumenMaestro);
                 mainMenu->setApariencia(cfg.apariencia);
                 scene->setVentanaCamarasAbierta(cfg.ventanaCamarasAbierta);
-                scene->setGizmoOperation(cfg.gizmoOperacion);
+                scene->setGizmoOperation(
+                    operacionDesdeNumero(cfg.gizmoOperacion));
                 scene->setGizmoGlobal(cfg.gizmoGlobal);
                 scene->setActiveCameraById(cfg.camaraActivaId);
                 managerOfGUI->restaurarEstadosVentanas(cfg.estadoVentanas);

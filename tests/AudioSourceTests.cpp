@@ -21,10 +21,10 @@
 // Casos:
 //   - AudioSource sin motor inyectado: reproducir() no hace nada
 //     (no encola comando, no cambia estado).
-//   - AudioSource con motor inyectado y archivo existente: reproducible()
-//     encola comando y pasa a estado sonando.
-//   - AudioSource con motor inyectado y archivo inexistente: reproducible()
-//     no encola comando (AudioEngine devuelve -1).
+//   - AudioSource con motor inyectado y clip registrado: reproducir() encola
+//     comando y pasa a estado sonando.
+//   - AudioSource con motor inyectado y clip no registrado (o cuyo archivo no
+//     existe): reproducir() no encola comando (AudioEngine devuelve -1).
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -56,14 +56,14 @@ void probarSinMotor() {
     std::ofstream(archivo) << "contenido";
 
     AudioSource source;
-    source.setRutaClip(archivo);
+    source.setClip("clip");
     // Sin motor: reproducir() debe retornar sin encolar nada y sin cambiar
     // el estado (isReproduciendo() sigue false).
     source.reproducir();
     CHECK(!source.isReproduciendo(),
           "sin motor, reproducir() no pone en estado sonando");
-    CHECK(source.getRutaClip() == archivo,
-          "sin motor, la ruta del clip se conserva");
+    CHECK(source.getClip() == "clip",
+          "sin motor, el nombre del clip se conserva");
 }
 
 void probarConMotorArchivoExistente() {
@@ -73,9 +73,10 @@ void probarConMotorArchivoExistente() {
 
     AudioEngine motor;  // NullAudioBackend por defecto
     motor.esperarPilaVacia();  // drena el comando Iniciar del ctor
+    motor.registrarClip("clip", archivo);
 
     AudioSource source;
-    source.setRutaClip(archivo);
+    source.setClip("clip");
     source.setMotor(&motor);
 
     source.reproducir();
@@ -94,9 +95,10 @@ void probarConMotorArchivoInexistente() {
 
     AudioEngine motor;
     motor.esperarPilaVacia();
+    motor.registrarClip("no_existe", inexistente);
 
     AudioSource source;
-    source.setRutaClip(inexistente);
+    source.setClip("no_existe");
     source.setMotor(&motor);
 
     source.reproducir();
@@ -130,8 +132,9 @@ void probarAudioEngineConPosicion() {
 
     // Reproducir con posicion: el motor copia la posicion en el comando y
     // devuelve handle.
+    motor.registrarClip("clip", archivo);
     float pos[3] = {7.f, 8.f, 9.f};
-    const int handle = motor.reproducir(archivo, 0.5f, true, pos);
+    const int handle = motor.reproducir("clip", 0.5f, true, pos);
     CHECK(handle >= 0, "reproducir() con posicion devuelve handle");
     motor.detener(handle);
     motor.esperarPilaVacia();

@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-class AudioEngine;
+class GestorMusica;
 
 // Reproductor de musica como Component: se adjunta a un GameObject y lleva la
 // LISTA ORDENADA de pistas (por RUTA) que sonara el motor. El usuario arrastra
@@ -36,7 +36,7 @@ class AudioEngine;
 //
 // Cuando la pista actual se acaba, el reproductor pasa a la siguiente de la
 // lista con un fundido cruzado (si la lista se repite, al final vuelve a la
-// primera). El AudioEngine lo inyecta la escena (solo en modo play).
+// primera). El GestorMusica lo inyecta la escena (solo en modo play).
 class Musica : public Component {
 private:
     std::vector<std::string> rutas; // lista ordenada de pistas (rutas)
@@ -44,7 +44,7 @@ private:
     float duracionFundido = 2.0f;
     bool reproduccionAutomatica = true; // suena al entrar en play
     bool repetirLista = true;          // al final vuelve a la primera
-    AudioEngine* motor = nullptr;      // inyectado por GameScene
+    GestorMusica* motor = nullptr;     // inyectado por GameScene
 
 protected:
     void serializeComponent(std::ofstream* file) override;
@@ -53,8 +53,8 @@ protected:
 public:
     Musica() = default;
 
-    void setMotor(AudioEngine* m) noexcept { motor = m; }
-    AudioEngine* getMotor() const noexcept { return motor; }
+    void setMotor(GestorMusica* m) noexcept { motor = m; }
+    GestorMusica* getMotor() const noexcept { return motor; }
 
     // La lista de pistas, en orden de reproduccion.
     const std::vector<std::string>& getRutas() const noexcept { return rutas; }

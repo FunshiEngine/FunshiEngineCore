@@ -23,6 +23,7 @@
 #include "../Scenes/EditorController.h"
 #include "../Scenes/SceneRegistry.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <vector>
 
@@ -151,6 +152,14 @@ void GUIManager::setAudioEngine(AudioEngine* motor) {
 
 StatusBarInterface* GUIManager::getStatusBarGUI() { return statusBarGUI.get(); }
 
+void GUIManager::registrarVentana(GeneralUserInterface* ventana) {
+    if (!ventana) return;
+    if (std::find(ventanas_.begin(), ventanas_.end(), ventana) !=
+        ventanas_.end())
+        return;
+    ventanas_.push_back(ventana);
+}
+
 void GUIManager::restaurarEstadosVentanas(const std::map<std::string, bool>& estados) {
     for (GeneralUserInterface* ventana : ventanasPersistentes()) {
         if (!ventana) continue;
@@ -160,11 +169,10 @@ void GUIManager::restaurarEstadosVentanas(const std::map<std::string, bool>& est
 }
 
 std::vector<GeneralUserInterface*> GUIManager::ventanasPersistentes() const {
-    // La ventana Settings es dinamica (depende de la seleccion) y se deja
-    // fuera. El resto se persiste por su WindowName.
-    return {selecteableGUI.get(), menuBarGUI.get(), treeFilesGUI.get(),
-            contentOfThisFolder.get(), dockSpaceGUI.get(), statusBarGUI.get(),
-            terminalGUI.get()};
+    // Todas las ventanas registradas se persisten por su WindowName. La
+    // ventana Settings no pasa por aqui (es dinamica, depende de la
+    // seleccion), de modo que el registro central manda.
+    return ventanas_;
 }
 
 std::map<std::string, bool> GUIManager::obtenerEstadosVentanas() const {

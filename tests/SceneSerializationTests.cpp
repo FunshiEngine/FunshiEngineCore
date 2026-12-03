@@ -1752,6 +1752,15 @@ public:
         ultimo = body;
     }
     void removeRigidBody(RigidBody*) override { ++quitados; }
+    std::vector<EventoContacto> tomarEventosContacto() override { return {}; }
+    void fijarGravedad(float, float, float) override {}
+    void gravedad(float& x, float& y, float& z) const override {
+        x = y = z = 0.0f;
+    }
+    ResultadoRaycast raycast(float, float, float, float, float, float,
+                             float) override {
+        return {};
+    }
 };
 
 void reparentarPreservaLaPoseYRefrescaElCuerpo() {

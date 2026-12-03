@@ -141,10 +141,3 @@ bool Model::getBoundingBox(vec3& outMin, vec3& outMax) const {
     return mesh_ && mesh_->computeBounds(outMin, outMax);
 }
 
-void Model::saveComponent(std::ofstream* fileNamePathContentObject) {
-    serializeComponent(fileNamePathContentObject);
-}
-
-void Model::loadComponent(std::ifstream* fileNamePathContentObject) {
-    deserializeComponent(fileNamePathContentObject);
-}

@@ -52,8 +52,11 @@
 #include "../Objetos/Prefab.h"
 #include "../Objetos/PrefabLibrary.h"
 #include "../Audio/AudioEngine.h"
+#include "../Audio/GestorMusica.h"
 #include "../Audio/MiniAudioBackend.h"
+#include "../Audio/NullMusicaBackend.h"
 #include "../Objetos/Componentes/AudioSource.h"
+#include "../Objetos/Componentes/Musica.h"
 #include "../Objetos/Componentes/InterfaceComponent.h"
 #include "../Configuracion/EditorConfig.h"
 #include "GizmoController.h"
@@ -95,6 +98,11 @@ GameScene::GameScene(GUIManager* manager)
       // devuelven -1), sin romper nada: los clips existen pero no suenan.
       audioEngine(
           std::make_unique<AudioEngine>(std::make_unique<MiniAudioBackend>())) {
+    // Reproductor de musica con un backend sin device: el editor arranca y la
+    // logica del GestorMusica queda lista, pero sin hardware de musica no
+    // suena. La variante instala su backend real si lo tiene.
+    musicaBackend = std::make_unique<NullMusicaBackend>();
+    gestorMusica = std::make_unique<GestorMusica>(*musicaBackend);
     // En modo runtime (exportación de juego) managerGUI es nullptr: no hay
     // selecteableGUI, menuBarGUI ni gizmo. Solo se inicializa lo necesario
     // para el juego: física, render, scripts, audio.
@@ -165,17 +173,24 @@ void GameScene::sincronizarAudioPlay(bool entrarEnPlay) {
     if (!gameObjects || gameObjects->isEmpty()) return;
     Position<GameObject*>* pos = gameObjects->first();
     while (pos && pos->getElement()) {
-        AudioSource* source = pos->getElement()->getComponent<AudioSource>();
-        if (!source) {
-            pos = (pos != gameObjects->last()) ? gameObjects->next(pos) : nullptr;
-            continue;
+        GameObject* objeto = pos->getElement();
+        if (AudioSource* source = objeto->getComponent<AudioSource>()) {
+            source->setMotor(audioEngine.get());
+            if (entrarEnPlay) {
+                if (source->isReproduccionAutomatica() &&
+                    !source->isReproduciendo())
+                    source->reproducir();
+            } else {
+                source->detener();
+            }
         }
-        source->setMotor(audioEngine.get());
-        if (entrarEnPlay) {
-            if (source->isReproduccionAutomatica() && !source->isReproduciendo())
-                source->reproducir();
-        } else {
-            source->detener();
+        if (Musica* musica = objeto->getComponent<Musica>()) {
+            musica->setMotor(gestorMusica.get());
+            if (entrarEnPlay) {
+                if (musica->isReproduccionAutomatica()) musica->reproducir();
+            } else {
+                musica->detener();
+            }
         }
         pos = (pos != gameObjects->last()) ? gameObjects->next(pos) : nullptr;
     }
@@ -1113,7 +1128,8 @@ void GameScene::update(float value) {
                                               sceneRegistry.get(),
                                               &inputScripts, phisics.get(),
                                               editorController.get(),
-                                              &estadoInterfaces_);
+                                              &estadoInterfaces_,
+                                              gestorMusica.get());
 
         // Todos los scripts que necesitan (re)compilarse entran a la cola: su
         // progreso se ve en la barra "Estado" antes de bloquear con g++/javac.
@@ -1484,12 +1500,13 @@ void GameScene::mostrarMensaje(const std::string& mensaje) {
         barra->mostrarMensaje(mensaje);
 }
 
-void GameScene::setGizmoOperation(int operation) {
+void GameScene::setGizmoOperation(OperacionGizmo operation) {
     if (gizmoController_) gizmoController_->setGizmoOperation(operation);
 }
 
-int GameScene::getGizmoOperation() const {
-    return gizmoController_ ? gizmoController_->getGizmoOperation() : 7;
+OperacionGizmo GameScene::getGizmoOperation() const {
+    return gizmoController_ ? gizmoController_->getGizmoOperation()
+                            : OperacionGizmo::Trasladar;
 }
 
 bool GameScene::isGizmoGlobal() const noexcept {

@@ -77,7 +77,5 @@ class Model : public Component {
   void onLoaded(GameObject& owner) override;
 
  public:
-  void saveComponent(std::ofstream* fileNamePathContentObject) override;
-  void loadComponent(std::ifstream* fileNamePathContentObject) override;
 };
 #endif

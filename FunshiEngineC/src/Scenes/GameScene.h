@@ -34,6 +34,9 @@
 #include "../Audio/AudioClipsManager.h"
 #include "../WebUI/VistasWebUI.h"
 #include "../WebUI/EstadoInterfaces.h"
+
+enum class OperacionGizmo : int;
+
 class CameraComponent;
 class EditorController;
 class Transform;
@@ -51,6 +54,8 @@ class Script;
 class SceneRenderer;
 class AudioEngine;
 class MiniAudioBackend;
+class GestorMusica;
+class IMusicaBackend;
 class GizmoController;
 
 class GameScene {
@@ -93,6 +98,11 @@ private:
     // Motor de audio (facade, hilo de trabajo propio). Siempre existe aunque
     // el backend de miniaudio no pueda iniciar (falla silenciosa -> mudo).
     std::unique_ptr<AudioEngine> audioEngine;
+    // Reproductor de musica: modulo aparte del AudioEngine (que es solo
+    // efectos). El backend por defecto no tiene device; la variante puede
+    // instalar uno real antes de entrar en play.
+    std::unique_ptr<IMusicaBackend> musicaBackend;
+    std::unique_ptr<GestorMusica> gestorMusica;
     // Consulta de teclado para scripts (GLFW key names). EditorInput vive en
     // main.cpp para la camara; este es un canal independiente de solo lectura
     // que se alimenta de los mismos callbacks.
@@ -230,8 +240,8 @@ public:
     void registrarTeclaScript(int key, int action);
     void registrarMouseScript(double x, double y);
     void gameScene();
-    void setGizmoOperation(int operation);
-    int getGizmoOperation() const;
+    void setGizmoOperation(OperacionGizmo operation);
+    OperacionGizmo getGizmoOperation() const;
     // Sistema de coordenadas del gizmo (LOCAL con rotacion de los ejes del
     // objeto, o GLOBAL con los ejes del mundo fijos). Se persiste por proyecto.
     bool isGizmoGlobal() const noexcept;

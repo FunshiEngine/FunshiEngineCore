@@ -37,6 +37,8 @@
 #include "../Objetos/Componentes/Colliders/CubeCollider.h"
 #include "../Objetos/Componentes/Colliders/EsfereCollider.h"
 #include "../Audio/AudioEngine.h"
+#include "../Audio/GestorMusica.h"
+#include "../Configuracion/EditorConfig.h"
 #include "../Scenes/SceneRegistry.h"
 #include "../Scenes/EditorController.h"
 #include "../Objetos/Prefab.h"
@@ -45,6 +47,7 @@
 #include "../Input/InputScripts.h"
 #include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
 #include "../Objetos/Componentes/InterfaceComponent.h"
+#include "../Objetos/Componentes/UIComponent.h"
 #include "../WebUI/EstadoInterfaces.h"
 
 namespace MotorScript {
@@ -267,6 +270,7 @@ const ApiScriptGameObject* tablaApi() {
 namespace {
 
 AudioEngine* g_audio = nullptr;
+GestorMusica* g_musica = nullptr;
 SceneRegistry* g_escena = nullptr;
 InputScripts* g_input = nullptr;
 PhysicsEngine* g_fisica = nullptr;
@@ -274,9 +278,13 @@ EditorController* g_editor = nullptr;
 EstadoInterfaces* g_interfaces = nullptr;
 ScriptAudioHandles g_sonidosScript;
 
-int serviciosReproducirSonido(const char* clip, float volumen, bool bucle) {
-    if (!g_audio || !clip) return -1;
-    const int handle = g_audio->reproducir(clip, volumen, bucle);
+int serviciosReproducirSonido(const char* ruta, float volumen, bool bucle) {
+    if (!g_audio || !ruta) return -1;
+    // La ruta se resuelve contra la raiz de assets del proyecto (src<nombre>):
+    // el script pide "sonidos/disparo.wav" sin saber donde esta el proyecto.
+    // Una ruta absoluta se deja tal cual.
+    const std::string archivo = EditorConfig::absolutizarRuta(ruta);
+    const int handle = g_audio->reproducir(archivo, volumen, bucle);
     g_sonidosScript.registrar(handle);
     return handle;
 }
@@ -284,6 +292,22 @@ int serviciosReproducirSonido(const char* clip, float volumen, bool bucle) {
 void serviciosDetenerSonido(int handle) {
     if (g_audio) g_audio->detener(handle);
     g_sonidosScript.retirar(handle);
+}
+
+bool serviciosReproducirMusica(const char* ruta, float volumen, float fundido) {
+    if (!g_musica || !ruta) return false;
+    // La ruta se resuelve contra la raiz de assets del proyecto (src<nombre>),
+    // igual que los efectos de sonido.
+    const std::string archivo = EditorConfig::absolutizarRuta(ruta);
+    return g_musica->reproducir(archivo, volumen, fundido);
+}
+
+void serviciosDetenerMusica(float fundido) {
+    if (g_musica) g_musica->detener(fundido);
+}
+
+void serviciosVolumenMusica(float volumen) {
+    if (g_musica) g_musica->volumenBus(volumen);
 }
 
 void* serviciosObjetoPorNombre(const char* nombre) {
@@ -632,6 +656,55 @@ const char* serviciosInterfazValor(void* interfaz, const char* rutaJson) {
     return g_interfaces->valor(componenteInterfaz(interfaz), rutaJson);
 }
 
+// --- Interfaz de juego NATIVA (HUD que dibuja el motor) --------------------
+// Mismas reglas que la interfaz web: el handle es opaco (un puntero al
+// UIComponent del objeto) y toda funcion tolera un handle nulo.
+UIComponent* componenteInterfazNativa(const void* interfaz) {
+    return const_cast<UIComponent*>(
+        static_cast<const UIComponent*>(interfaz));
+}
+
+void* serviciosInterfazNativaDeObjeto(const char* nombreObjeto) {
+    if (!nombreObjeto) return nullptr;
+    GameObject* objeto =
+        static_cast<GameObject*>(serviciosObjetoPorNombre(nombreObjeto));
+    return objeto ? objeto->getComponent<UIComponent>() : nullptr;
+}
+
+bool serviciosInterfazNativaVisible(const void* interfaz) {
+    const UIComponent* c = static_cast<const UIComponent*>(interfaz);
+    return c ? c->estaActivo() : false;
+}
+
+void serviciosInterfazNativaEstablecerVisible(void* interfaz, bool visible) {
+    UIComponent* c = componenteInterfazNativa(interfaz);
+    if (!c) return;
+    c->setActivo(visible);
+}
+
+bool serviciosInterfazNativaEstablecerTexto(void* interfaz,
+                                              const char* idWidget,
+                                              const char* texto) {
+    UIComponent* c = componenteInterfazNativa(interfaz);
+    if (!c || !idWidget || !texto) return false;
+    return c->lienzo().establecerTexto(idWidget, texto);
+}
+
+bool serviciosInterfazNativaEstablecerVisibleWidget(void* interfaz,
+                                                      const char* idWidget,
+                                                      bool visible) {
+    UIComponent* c = componenteInterfazNativa(interfaz);
+    if (!c || !idWidget) return false;
+    return c->lienzo().establecerVisible(idWidget, visible);
+}
+
+bool serviciosInterfazNativaBotonPulsado(void* interfaz,
+                                          const char* idWidget) {
+    UIComponent* c = componenteInterfazNativa(interfaz);
+    if (!c || !idWidget) return false;
+    return c->sistema().fuePulsado(idWidget);
+}
+
 } // namespace
 
 const ScriptServices* tablaServicios() {
@@ -676,7 +749,20 @@ const ScriptServices* tablaServicios() {
         /* .interfazEstablecerEstado = */ serviciosInterfazEstablecerEstado,
         /* .interfazEstablecerValor  = */ serviciosInterfazEstablecerValor,
         /* .interfazValor     = */ serviciosInterfazValor,
-        /* .version           = */ 6,
+        /* .reproducirMusica  = */ serviciosReproducirMusica,
+        /* .detenerMusica     = */ serviciosDetenerMusica,
+        /* .volumenMusica     = */ serviciosVolumenMusica,
+        /* .interfazNativaDeObjeto = */ serviciosInterfazNativaDeObjeto,
+        /* .interfazNativaVisible = */ serviciosInterfazNativaVisible,
+        /* .interfazNativaEstablecerVisible = */
+        serviciosInterfazNativaEstablecerVisible,
+        /* .interfazNativaEstablecerTexto = */
+        serviciosInterfazNativaEstablecerTexto,
+        /* .interfazNativaEstablecerVisibleWidget = */
+        serviciosInterfazNativaEstablecerVisibleWidget,
+        /* .interfazNativaBotonPulsado = */
+        serviciosInterfazNativaBotonPulsado,
+        /* .version           = */ 10,
     };
     return &tabla;
 }
@@ -686,10 +772,12 @@ const ScriptServices* tablaServicios() {
 void inyectarServiciosScript(AudioEngine* audio, SceneRegistry* escena,
                              InputScripts* input, PhysicsEngine* fisica,
                              EditorController* editor,
-                             EstadoInterfaces* interfaces) {
+                             EstadoInterfaces* interfaces,
+                             GestorMusica* musica) {
     if (!audio && !escena && !input) detenerSonidosScript();
     if (!escena) descartarPeticionesObjetos();
     g_audio = audio;
+    g_musica = musica;
     g_escena = escena;
     g_input = input;
     g_fisica = fisica;

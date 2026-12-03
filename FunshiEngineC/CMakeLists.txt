@@ -52,6 +52,14 @@ list(REMOVE_ITEM SOURCES
 # El backend CEF exige C++20 (headers de CEF) y el motor compila en C++17, asi
 # que vive en su propia unidad/target (funshi_webui_cef) y no entra en la GLOB.
 list(REMOVE_ITEM SOURCES ${SRC_DIR}/WebUI/BackendCef.cpp)
+# Renderers que todavia no estan adaptados al contrato de render: la pasada de
+# particulas y la vista previa de material conservan API de la linea OpenGL
+# anterior (GestorShaders/TextureGL/batches propios) y hoy nadie los instancia.
+# Pertenecen a la costura de render (F2); se excluyen del target para que el
+# motor compile solo contra IRenderBackend. Se conservan los archivos.
+list(REMOVE_ITEM SOURCES
+    ${SRC_DIR}/Rendering/ParticulasRenderer.cpp
+    ${SRC_DIR}/Rendering/Preview/PreviewMaterial.cpp)
 # stb_image (vendoriado en External/stb_image): decodificador de imagenes. Su
 # implementacion va en una unidad propia (fuera de src/) para que ningun modulo
 # del motor sea dueno de la libreria de terceros.
@@ -936,8 +944,6 @@ add_test(NAME eventbus-tests COMMAND eventbus-tests)
 # buffer de lectura NO desalinee el stream: regresion del core al cargar
 # escenas con paths de mas de 99 bytes (std::length_error -> abort).
 add_executable(model-serialization-tests
-    ${SRC_DIR}/Configuracion/ProjectPaths.cpp
-    ${SRC_DIR}/Configuracion/ProjectManager.cpp
     ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
     ${SRC_DIR}/Objetos/Componentes/Model.cpp
     ${SRC_DIR}/Configuracion/EditorConfig.cpp
@@ -1200,6 +1206,46 @@ set_target_properties(inspeccion-escena-tests PROPERTIES
 add_test(NAME inspeccion-escena-tests COMMAND inspeccion-escena-tests)
 set_tests_properties(inspeccion-escena-tests PROPERTIES TIMEOUT 60)
 
+# Plugins de prueba del sistema de mods: bibliotecas compartidas que exportan
+# (o no) la funcion de entrada que el motor busca en el binario de un mod. Los
+# tests las empaquetan como .fmod y las cargan de verdad, para ejercitar el
+# cargador con un binario real y no con un mock. El token (A/B/S) distingue las
+# variantes en el archivo de log del test.
+function(funshi_mods_test_plugin nombre token)
+    add_library(${nombre} SHARED
+        ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModsTestPlugin.cpp)
+    target_include_directories(${nombre} PRIVATE ${SRC_DIR})
+    target_compile_definitions(${nombre} PRIVATE FUNSHI_MODS_TEST_TOKEN_${token})
+    set_target_properties(${nombre} PROPERTIES
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    if(MINGW)
+        # Enlazado estatico: el plugin no arrastra el runtime de C++ ni libgcc,
+        # que en la maquina donde se carga pueden no estar.
+        target_link_options(${nombre} PRIVATE -static)
+    endif()
+endfunction()
+
+funshi_mods_test_plugin(mods-test-plugin-a A)
+funshi_mods_test_plugin(mods-test-plugin-b B)
+funshi_mods_test_plugin(mods-test-plugin-sin-simbolo S)
+target_compile_definitions(mods-test-plugin-sin-simbolo
+    PRIVATE FUNSHI_MODS_TEST_SIN_SIMBOLO)
+
+# Rutas de los plugins, resueltas en tiempo de generacion: el test las empaqueta
+# en un .fmod y las carga de verdad. El header se genera por configuracion
+# porque la ruta del plugin depende de ella (generadores multi-config compilan
+# cada configuracion en su propia carpeta).
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/RutasPluginsMods.h CONTENT
+"// Generado por CMake. No editar a mano.
+#pragma once
+#define FUNSHI_MODS_PLUGIN_A \"$<TARGET_FILE:mods-test-plugin-a>\"
+#define FUNSHI_MODS_PLUGIN_B \"$<TARGET_FILE:mods-test-plugin-b>\"
+#define FUNSHI_MODS_PLUGIN_SIN_SIMBOLO \"$<TARGET_FILE:mods-test-plugin-sin-simbolo>\"
+")
+
 # Nucleo del sistema de mods (.fmod): versiones semver minimas, esquema del
 # manifiesto, parseo, validacion, dependencias/conflictos y lectura desde disco.
 # Headless y sin GUI ni GLFW (solo nlohmann/json y miniz de External).
@@ -1219,12 +1265,17 @@ target_link_libraries(mods-tests PRIVATE funshi_diagnostics_core funshi_miniz)
 target_include_directories(mods-tests PRIVATE
     ${SRC_DIR}
     ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>
 )
 set_target_properties(mods-tests PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
+# Los plugins se empaquetan como .fmod y se cargan en el test: tienen que estar
+# construidos antes de que corra.
+add_dependencies(mods-tests
+    mods-test-plugin-a mods-test-plugin-b mods-test-plugin-sin-simbolo)
 add_test(NAME mods-tests COMMAND mods-tests)
 
 # Simulacion de particulas (CPU pura): emision, cono de dispersion, integracion,

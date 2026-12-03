@@ -20,6 +20,7 @@
 
 #include "../../Audio/AudioEngine.h"
 #include "../../Objetos/GameObject.h"
+#include "Herramientas/LimitesSerializacion.h"
 
 #include <iostream>
 
@@ -37,8 +38,19 @@ void AudioSource::serializeComponent(std::ofstream* file) {
 
 void AudioSource::deserializeComponent(std::ifstream* file) {
     if (!file || !file->is_open()) return;
+    clip.clear();
     std::size_t len = 0;
-    file->read(reinterpret_cast<char*>(&len), sizeof(len));
+    // La longitud la controla el archivo: sin cota, un valor enorme hace que
+    // la reserva lance `std::length_error` y el motor aborte al cargar una
+    // escena corrupta.
+    if (!LimitesSerializacion::leerLongitud(*file, len,
+                                            LimitesSerializacion::kRuta, 1,
+                                            0)) {
+        std::cerr << "Nombre de clip de audio invalido en el binario (len "
+                  << len << "); se corta la lectura del componente\n";
+        file->setstate(std::ios::failbit);
+        return;
+    }
     if (len > 0) {
         clip.resize(len);
         file->read(clip.data(), static_cast<std::streamsize>(len));
@@ -59,10 +71,6 @@ void AudioSource::deserializeComponent(std::ifstream* file) {
         espacial = e;
     }
 }
-
-void AudioSource::saveComponent(std::ofstream* file) { serializeComponent(file); }
-
-void AudioSource::loadComponent(std::ifstream* file) { deserializeComponent(file); }
 
 void AudioSource::reproducir() {
     if (!motor) {

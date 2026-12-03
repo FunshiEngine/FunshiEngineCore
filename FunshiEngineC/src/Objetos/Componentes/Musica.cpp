@@ -18,7 +18,7 @@
 */
 #include "Musica.h"
 
-#include "../../Audio/AudioEngine.h"
+#include "../../Audio/GestorMusica.h"
 #include "../../Configuracion/EditorConfig.h"
 #include "Herramientas/LimitesSerializacion.h"
 
@@ -109,13 +109,14 @@ void Musica::moverRuta(std::size_t desde, std::size_t hasta) {
 
 void Musica::reproducir() {
     if (!motor || rutas.empty()) return;
-    // El motor recibe la lista entera (es la que se sigue al pasar a la pista
-    // siguiente) y arranca por la primera.
-    motor->establecerMusicas(rutas, repetirLista);
-    motor->reproducirMusica(rutas.front(), volume, duracionFundido);
+    // El reproductor recibe la lista entera (es la que se sigue al pasar a la
+    // pista siguiente) y arranca por la primera.
+    motor->establecerPistas(rutas);
+    motor->establecerRepetirLista(repetirLista);
+    motor->reproducir(rutas.front(), volume, duracionFundido);
 }
 
 void Musica::detener() {
     if (!motor) return;
-    motor->detenerMusica(duracionFundido);
+    motor->detener(duracionFundido);
 }
