@@ -19,10 +19,13 @@
 #ifndef EDITORSCENEVIEW_H
 #define EDITORSCENEVIEW_H
 
+#include <memory>
+
 class GUIManager;
 class GameScene;
 class SceneSelectedInterface;
 class SceneMenuBarInterface;
+class GizmoController;
 
 // Vista de editor de la escena (costura S2).
 //
@@ -56,6 +59,9 @@ private:
     GameScene& scene_;
     SceneSelectedInterface* seleccion_ = nullptr;
     SceneMenuBarInterface* menuBar_ = nullptr;
+    // Gizmo del editor: la escena solo ve la interfaz IEditorGizmo y esta vista
+    // es la duena del controlador concreto (ImGuizmo).
+    std::unique_ptr<GizmoController> gizmo_;
 };
 
 #endif // EDITORSCENEVIEW_H

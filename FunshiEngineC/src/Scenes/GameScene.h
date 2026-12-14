@@ -54,7 +54,7 @@ class AudioEngine;
 class MiniAudioBackend;
 class GestorMusica;
 class IMusicaBackend;
-class GizmoController;
+class IEditorGizmo;
 
 class GameScene {
 private:
@@ -139,12 +139,10 @@ private:
     // fondo del viewport y el color de la grilla (modo B/N); el estilo ImGui
     // lo aplica main con TemaEditor.
     Apariencia apariencia;
-    // Gizmo de manipulacion de transforms (ImGuizmo): seleccion por clic
-    // (picking) y manipulación del transform del objetivo, extraido de
-    // gameScene() a su propio modulo. Lee y escribe la seleccion en el
-    // EditorController (sin depender de las ventanas de la GUI) y vive toda la
-    // escena. Su extraccion al repo del editor queda pendiente (F3).
-    std::unique_ptr<GizmoController> gizmoController_;
+    // Gizmo de manipulacion de transforms (editor). La escena solo ve la
+    // interfaz IEditorGizmo: el EditorSceneView inyecta la implementacion y en
+    // el runtime queda nulo. Asi Core no compila ni enlaza ImGuizmo.
+    IEditorGizmo* gizmoController_ = nullptr;
     // Vistas web vivas de las interfaces de juego activas (una por interfaz):
     // pintarInterfacesJuego() las carga/avanza/descarga. La GUI las dibuja con
     // el handle de textura que entrega el runtime web; el backend nulo no
@@ -237,6 +235,11 @@ public:
     void conectarEditor(std::function<void()> alReconstruirEscena,
                         std::function<void(const std::string&)> mensaje);
     void desconectarEditor();
+
+    // Inyeccion del gizmo del editor. La escena NO lo posee: el EditorSceneView
+    // lo crea y lo destruye, y debe quitar el puntero antes de liberarlo. En el
+    // runtime nunca se llama (queda nulo y no hay gizmo).
+    void setEditorGizmo(IEditorGizmo* gizmo) noexcept { gizmoController_ = gizmo; }
 
     // Accesos que necesita la vista de editor (no implican GUI en Core).
     SceneRegistry* getSceneRegistry() const noexcept { return sceneRegistry.get(); }

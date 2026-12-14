@@ -29,6 +29,8 @@
 #include "../../Objetos/Componentes/Model.h"
 #include "../../Scenes/EditorController.h"
 #include "../../Scenes/GameScene.h"
+#include "../../Scenes/GizmoController.h"
+#include "../../Scenes/IEditorGizmo.h"
 #include "../../Scenes/SceneRegistry.h"
 #include "../../Rendering/RenderTarget.h"
 #include "../../Rendering/SceneRenderer.h"
@@ -50,6 +52,12 @@
 
 EditorSceneView::EditorSceneView(GUIManager& gui, GameScene& scene)
     : gui_(gui), scene_(scene) {
+    // El gizmo se crea antes que la GUI: el menu toma su bool LOCAL/GLOBAL y la
+    // escena lo usa en cada frame. La escena no lo posee.
+    gizmo_ = std::make_unique<GizmoController>(scene_.getEditorController(),
+                                               scene_.getSceneRegistry());
+    scene_.setEditorGizmo(gizmo_.get());
+
     // El GUIManager recibe primero el motor de audio (bindScene lo inyecta al
     // inspector) y despues la escena real: jerarquia, barra de estado y
     // seleccion quedan enganchadas al EditorController.
@@ -88,6 +96,9 @@ EditorSceneView::EditorSceneView(GUIManager& gui, GameScene& scene)
 
 EditorSceneView::~EditorSceneView() {
     scene_.desconectarEditor();
+    // El gizmo vive en esta vista: se desengancha antes de liberarlo.
+    scene_.setEditorGizmo(nullptr);
+    gizmo_.reset();
 }
 
 void EditorSceneView::frame() {

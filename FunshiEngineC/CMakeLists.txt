@@ -126,11 +126,35 @@ option(FUNSHI_CEF "Compilar backend CEF real" OFF)
 # objetivos de prueba. Lo usa el exportador de juegos para compilar el binario
 # standalone (add_subdirectory de la raiz del engine con esta opcion FORZADA).
 option(BUILD_RUNTIME "Construir solo la libreria del motor (sin editor ni pruebas)" OFF)
+# Separacion Core / Editor: con OFF el target funshi_engine compila solo el
+# motor (sin GUI, proyectos, exportador ni gizmo) y no se genera el ejecutable
+# del editor. Sirve para validar la frontera de F3 y para que el repo del
+# editor enlace Core sin arrastrar la aplicacion completa. Por defecto ON:
+# el comportamiento del ejecutable actual no cambia.
+option(FUNSHI_BUILD_EDITOR "Compilar la aplicacion de editor y sus fuentes" ON)
 
 if(BUILD_ENGINE)
     # main.cpp y main_juego.cpp son puntos de entrada, no parte de la libreria.
     list(REMOVE_ITEM SOURCES ${SRC_DIR}/main.cpp)
     list(REMOVE_ITEM SOURCES ${SRC_DIR}/Runtime/main_juego.cpp)
+
+    # F3: con FUNSHI_BUILD_EDITOR=OFF el motor no compila ninguna fuente del
+    # editor. Los archivos se conservan en el arbol (la extraccion fisica al
+    # repo del editor es el paso siguiente); aca solo se excluyen del target.
+    if(NOT FUNSHI_BUILD_EDITOR)
+        list(FILTER SOURCES EXCLUDE REGEX
+            "/src/(GUI|GUIManager|Proyectos|Exportador|Inspeccion|States)/")
+        list(REMOVE_ITEM SOURCES
+            ${SRC_DIR}/Configuracion/EditorConfig.cpp
+            ${SRC_DIR}/Events/EditorEventBus.cpp
+            ${SRC_DIR}/Input/EditorInput.cpp
+            ${SRC_DIR}/FileManager/PortapapelesSistema.cpp
+            ${SRC_DIR}/FileManager/ReceptorDropGlfw.cpp
+            ${SRC_DIR}/Herramientas/IconosGUI/CatalogoIconos.cpp
+            ${SRC_DIR}/Herramientas/IconosGUI/IconosGUI.cpp
+            ${SRC_DIR}/Herramientas/IconosGUI/ReglaIconoCatalogo.cpp
+            ${SRC_DIR}/Scenes/GizmoController.cpp)
+    endif()
 
     # El backend Java se compila cuando FUNSHI_JAVA=ON y hay JDK disponible.
     # Debe ir en la libreria principal (funshi_engine) para que los juegos
@@ -152,8 +176,9 @@ if(BUILD_ENGINE)
     target_link_libraries(funshi_engine PUBLIC
         funshi_project_core funshi_diagnostics_core funshi_miniz)
 
-    if(NOT BUILD_RUNTIME)
-    # Ejecutable principal (solo el entry point).
+    if(NOT BUILD_RUNTIME AND FUNSHI_BUILD_EDITOR)
+    # Ejecutable principal (solo el entry point). En modo Core-only no existe:
+    # el editor es otro repositorio y el runtime se compone en la variante.
     add_executable(${PROJECT_NAME} ${SRC_DIR}/main.cpp)
     target_link_libraries(${PROJECT_NAME} PRIVATE funshi_engine)
     # En Windows el binario es GUI (sin consola): WinMain arma argc/argv desde
@@ -176,7 +201,7 @@ if(BUILD_ENGINE)
     set_target_properties(${PROJECT_NAME} PROPERTIES
         WIN32_EXECUTABLE TRUE
     )
-    endif() # NOT BUILD_RUNTIME (sin ejecutable del editor)
+    endif() # NOT BUILD_RUNTIME AND FUNSHI_BUILD_EDITOR
     target_include_directories(funshi_engine PUBLIC ${SRC_DIR})
     target_compile_definitions(funshi_engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
 
@@ -497,10 +522,12 @@ file(GLOB IMGUI_SRC ${SRC_DIR}/ImGui/*.cpp ${SRC_DIR}/ImGui/backends/*.cpp)
 target_sources(funshi_engine PRIVATE ${IMGUI_SRC})
 target_include_directories(funshi_engine PUBLIC ${SRC_DIR}/ImGui ${SRC_DIR}/ImGui/backends)
 
-# ImGuizmo (fuera de src)
-file(GLOB IMGUZIMO_SRC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo/*.cpp)
-target_sources(funshi_engine PRIVATE ${IMGUZIMO_SRC})
-target_include_directories(funshi_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo)
+# ImGuizmo (fuera de src): solo lo usa el gizmo del editor.
+if(FUNSHI_BUILD_EDITOR)
+    file(GLOB IMGUZIMO_SRC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo/*.cpp)
+    target_sources(funshi_engine PRIVATE ${IMGUZIMO_SRC})
+    target_include_directories(funshi_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo)
+endif()
 
 # nlohmann/json (vendoriado en External/nlohmann) para la configuracion del
 # editor (EditorConfig). Mismamente el nombre .hpp cuelga de External/.
@@ -560,6 +587,7 @@ endif()
 # conservar nombre, id y jerarquia, y que los objetos nuevos nazcan con nombre.
 # Necesita funshi_engine (SceneRegistry/SceneSerializer/EditorController), asi
 # que al igual que comandos-tests solo se compila con BUILD_ENGINE=ON.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(escena-serializacion-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/SceneSerializationTests.cpp
 )
@@ -579,6 +607,7 @@ add_test(NAME escena-serializacion-tests COMMAND escena-serializacion-tests)
 # ese recorrido no avanza (cuelgue al seleccionar un objeto), la prueba no
 # vuelve y CTest la da por fallida por timeout en lugar de quedarse esperando.
 set_tests_properties(escena-serializacion-tests PROPERTIES TIMEOUT 60)
+endif() # FUNSHI_BUILD_EDITOR
 
 # --- Pruebas headless del catalogo de componentes ---------------------------
 # La tabla del catalogo es la fuente unica de que componentes existen, en que
@@ -685,6 +714,7 @@ endif()
 # --- Pruebas headless del sistema de Prefabs (round-trip y validacion) -------
 # Cubre: guardar prefab -> instanciar -> conservar nombre, tag, jerarquia,
 # componentes, Transform; PrefabLibrary cache y validacion de archivos corruptos.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(prefab-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/PrefabTests.cpp
 )
@@ -699,11 +729,13 @@ set_target_properties(prefab-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME prefab-tests COMMAND prefab-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Nucleo del manifiesto de assets de la escena (SceneAssets.json): headless,
 # sin GameObjects (como MenuModel). Cubre JSON round-trip, tolerancia a
 # archivos corruptos/inexistentes, relativizacion/absolutizacion contra la
 # raiz de assets y la regla de precedencia del manifiesto sobre el .db.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(manifiesto-assets-tests
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
@@ -724,10 +756,12 @@ set_target_properties(manifiesto-assets-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME manifiesto-assets-tests COMMAND manifiesto-assets-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Orquestador de estados de GUI (la "funcion de marco" de F5/F6/F7 y las teclas)
 # tambien es pura logica de estados y se prueba headless: cubre las reglas por
 # estado de Play/Pausa/Stop, Escape -> menu e "Iniciar Estudio" -> editor.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(orquestador-estado-tests
     ${SRC_DIR}/States/ApplicationStateMachine.cpp
     ${SRC_DIR}/States/OrquestadorEstadoGUI.cpp
@@ -739,6 +773,7 @@ set_target_properties(orquestador-estado-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME orquestador-estado-tests COMMAND orquestador-estado-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # TemaEditor (aplicacion del perfil de apariencia al estilo de ImGui) se prueba
 # headless como los anteriores: el estilo solo necesita el contexto de ImGui,
@@ -747,6 +782,7 @@ add_test(NAME orquestador-estado-tests COMMAND orquestador-estado-tests)
 # paleta conserve el azul de fabrica de Dear ImGui (FrameBg, Tab, Border,
 # TableHeaderBg, TextLink, DragDropTarget...), que con el acento por defecto no
 # cambie el aspecto historico, y que el modo B/N siga dejando todo monocromo.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(tema-tests
     ${SRC_DIR}/ImGui/imgui.cpp
     ${SRC_DIR}/ImGui/imgui_draw.cpp
@@ -762,6 +798,7 @@ set_target_properties(tema-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME tema-tests COMMAND tema-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 if(WIN32)
     target_link_libraries(manifiesto-assets-tests PRIVATE dbghelp)
@@ -799,6 +836,7 @@ add_test(NAME diagnostic-registry-tests COMMAND diagnostic-registry-tests)
 # --- Pruebas headless del formato de la barra de progreso en texto ---
 # BarraProgresoTexto es header-only y puro (solo std): acotado de `hecha` a
 # `[0, total]` y caso `total == 0`, sin enlazar funshi_engine.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(barra-progreso-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/BarraProgresoTextoTests.cpp
 )
@@ -809,6 +847,7 @@ set_target_properties(barra-progreso-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME barra-progreso-tests COMMAND barra-progreso-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 if(WIN32)
     target_compile_definitions(barra-progreso-tests PRIVATE _HAS_STD_BYTE=0)
@@ -880,6 +919,7 @@ set_tests_properties(terminal-session-tests PROPERTIES
     TIMEOUT 120
 )
 
+if(FUNSHI_BUILD_EDITOR)
 add_executable(filemanager-tests
     ${SRC_DIR}/GestorDeArchivos/GestorDeArchivos.cpp
     ${SRC_DIR}/GestorDeArchivos/File.cpp
@@ -897,6 +937,7 @@ set_target_properties(filemanager-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME filemanager-tests COMMAND filemanager-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Runner de procesos sin shell (Proceso, H-3 nivel 2): round-trip de argv con
 # argumentos hostiles (espacios, &, comilla, barra final, vacio) relanzando
@@ -918,6 +959,7 @@ add_test(NAME proceso-tests COMMAND proceso-tests)
 
 # EditorConfig (JSON tolerante) tambien se prueba headless y en las tres
 # plataformas: verifica round-trip y la carga ante ausencia/corrupcion.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(configuracion-tests
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
@@ -934,10 +976,12 @@ set_target_properties(configuracion-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME configuracion-tests COMMAND configuracion-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # EditorEventBus (canal tipado de GUI interna, Fase 2) se prueba headless como
 # los anteriores: subscribe/publish/unsubscribe con payload declarativo, sin
 # pila grafica.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(eventbus-tests
     ${SRC_DIR}/Events/EditorEventBus.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/EditorEventBusTests.cpp
@@ -949,11 +993,13 @@ set_target_properties(eventbus-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME eventbus-tests COMMAND eventbus-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Model (componente de malla) serializa el path con prefijo de longitud. Se
 # prueba headless el round-trip y, sobre todo, que un path mas largo que el
 # buffer de lectura NO desalinee el stream: regresion del core al cargar
 # escenas con paths de mas de 99 bytes (std::length_error -> abort).
+if(FUNSHI_BUILD_EDITOR)
 add_executable(model-serialization-tests
     ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
     ${SRC_DIR}/Objetos/Componentes/Model.cpp
@@ -971,9 +1017,11 @@ set_target_properties(model-serialization-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME model-serialization-tests COMMAND model-serialization-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # MenuModel (logica pura del menu: traduccion, observer de cambios y reset) se
 # prueba headless como los demas: no depende de ImGui/GLFW.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(menu-tests
     ${SRC_DIR}/GUI/MenusGUI/MenuModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/MenuModelTests.cpp
@@ -985,6 +1033,7 @@ set_target_properties(menu-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME menu-tests COMMAND menu-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # AssetManager (cache Flyweight de meshes CPU) tambien headless y portatil:
 # rutas (AssetPath), geometria (Mesh) y el registro compartido con un loader
@@ -1202,6 +1251,7 @@ add_test(NAME hilos-tests COMMAND hilos-tests)
 # API de inspeccion de escena: conversiones texto <-> valor, catalogo de
 # propiedades de componentes, filtros, vistas y mutaciones con undo/redo.
 # Necesita funshi_engine (SceneRegistry/SceneSerializer/EditorController).
+if(FUNSHI_BUILD_EDITOR)
 add_executable(inspeccion-escena-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/InspeccionEscenaTests.cpp
 )
@@ -1218,6 +1268,7 @@ set_target_properties(inspeccion-escena-tests PROPERTIES
 )
 add_test(NAME inspeccion-escena-tests COMMAND inspeccion-escena-tests)
 set_tests_properties(inspeccion-escena-tests PROPERTIES TIMEOUT 60)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Plugins de prueba del sistema de mods: bibliotecas compartidas que exportan
 # (o no) la funcion de entrada que el motor busca en el binario de un mod. Los
@@ -1326,6 +1377,7 @@ add_test(NAME interfaz-ui-tests COMMAND interfaz-ui-tests)
 
 # Pruebas headless de la exportacion de juegos: dialogo de exportacion y estado
 # (fase, resultado, mensaje) como reglas de dominio.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(exportacion-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ExportacionTests.cpp
 )
@@ -1342,9 +1394,11 @@ set_target_properties(exportacion-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME exportacion-tests COMMAND exportacion-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Importacion de archivos desde fuera del proyecto (arrastrados/pegados):
 # politica de no pisar, copia recursiva, parsers portapapeles (text/uri-list, DROPFILES).
+if(FUNSHI_BUILD_EDITOR)
 add_executable(importar-archivos-tests
     ${SRC_DIR}/GestorDeArchivos/GestorDeArchivos.cpp
     ${SRC_DIR}/GestorDeArchivos/File.cpp
@@ -1361,9 +1415,11 @@ set_target_properties(importar-archivos-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME importar-archivos-tests COMMAND importar-archivos-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Separacion entre input del editor e interfaz (headless y portatil):
 # el modulo traduce eventos GLFW, estado via IEstadoInterfaz, dibujo en GUI.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(editor-input-tests
     ${SRC_DIR}/ImGui/imgui.cpp
     ${SRC_DIR}/ImGui/imgui_draw.cpp
@@ -1384,9 +1440,11 @@ set_target_properties(editor-input-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME editor-input-tests COMMAND editor-input-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Iconos de componente: catalogo declara icono por tipo, imagen existe en disco,
 # regla resuelve por tipo/alias/prefijo MSVC.
+if(FUNSHI_BUILD_EDITOR)
 add_executable(iconos-componentes-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/IconosComponentesTests.cpp
 )
@@ -1402,6 +1460,7 @@ set_target_properties(iconos-componentes-tests PROPERTIES
     CXX_EXTENSIONS OFF
 )
 add_test(NAME iconos-componentes-tests COMMAND iconos-componentes-tests)
+endif() # FUNSHI_BUILD_EDITOR
 
 # Sistema de luces: recogida de luces de la escena y paralelismo lista luces/duenos.
 # Necesita funshi_engine (GameObject, Light, Transform).

@@ -55,7 +55,7 @@
 #include "../Objetos/Componentes/InterfaceComponent.h"
 #include "../Configuracion/ProjectManager.h"
 #include "../Configuracion/ProjectPaths.h"
-#include "GizmoController.h"
+#include "IEditorGizmo.h"
 #include "InterfacesJuego.h"
 #include "../WebUI/WebUIRuntime.h"
 #include <cmath>
@@ -98,11 +98,8 @@ GameScene::GameScene()
     // suena. La variante instala su backend real si lo tiene.
     musicaBackend = std::make_unique<NullMusicaBackend>();
     gestorMusica = std::make_unique<GestorMusica>(*musicaBackend);
-    // El gizmo es una herramienta del editor, pero no depende de GUIManager:
-    // lee y escribe la seleccion en el EditorController. Se crea siempre (es
-    // barato) y el modo Juego lo apaga en cada frame.
-    gizmoController_ = std::make_unique<GizmoController>(editorController.get(),
-                                                         sceneRegistry.get());
+    // El gizmo lo inyecta el editor (EditorSceneView); sin editor no hay
+    // gizmo. La escena no lo posee.
     // El controlador restringe los cuerpos al plano cuando el proyecto es 2D;
     // lee la dimension viva de la escena por este proveedor.
     editorController->setDimensionProvider(

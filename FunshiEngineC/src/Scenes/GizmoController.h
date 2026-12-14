@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
+#include "IEditorGizmo.h"
 #include "OperacionGizmo.h"
 
 struct ImGuiIO;
@@ -44,7 +45,7 @@ class TransformComando;
 //      atiende el clic sobre la escena 3D.
 //   2. Si el editor sigue activo, GUI() y luego dibujarYRastrear() (objetivo,
 //      Manipulate y arrastre con foto inicial/final).
-class GizmoController {
+class GizmoController : public IEditorGizmo {
 private:
     // Sistema de coordenadas del gizmo: false = LOCAL (rotacion de los ejes con
     // el objeto, comportamiento historico); true = GLOBAL/WORLD (ejes del mundo,
