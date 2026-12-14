@@ -61,14 +61,6 @@ if(FUNSHI_IMGUI_BACKEND_SOURCES)
 else()
     list(APPEND SOURCES ${SRC_DIR}/ImGui/BackendImGuiNulo.cpp)
 endif()
-# Renderers que todavia no estan adaptados al contrato de render: la pasada de
-# particulas y la vista previa de material conservan API de la linea OpenGL
-# anterior (GestorShaders/TextureGL/batches propios) y hoy nadie los instancia.
-# Pertenecen a la costura de render (F2); se excluyen del target para que el
-# motor compile solo contra IRenderBackend. Se conservan los archivos.
-list(REMOVE_ITEM SOURCES
-    ${SRC_DIR}/Rendering/ParticulasRenderer.cpp
-    ${SRC_DIR}/Rendering/Preview/PreviewMaterial.cpp)
 # stb_image (vendoriado en External/stb_image): decodificador de imagenes. Su
 # implementacion va en una unidad propia (fuera de src/) para que ningun modulo
 # del motor sea dueno de la libreria de terceros.
