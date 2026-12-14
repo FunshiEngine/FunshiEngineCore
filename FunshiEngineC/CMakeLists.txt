@@ -191,9 +191,9 @@ if(BUILD_ENGINE)
         # al directorio de build (junto a una copia del .ico) y el compilador de
         # recursos de MSVC/MinGW lo enlaza al .exe.
         configure_file(
-            ${CMAKE_SOURCE_DIR}/packaging/icon/app.rc.in
+            ${CMAKE_CURRENT_SOURCE_DIR}/packaging/icon/app.rc.in
             ${CMAKE_BINARY_DIR}/FunshiEngineC.rc @ONLY)
-        file(COPY ${CMAKE_SOURCE_DIR}/packaging/icon/app.ico
+        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/packaging/icon/app.ico
              DESTINATION ${CMAKE_BINARY_DIR})
         target_sources(${PROJECT_NAME} PRIVATE
             ${CMAKE_BINARY_DIR}/FunshiEngineC.rc)
@@ -566,8 +566,8 @@ add_executable(comandos-tests
 )
 target_include_directories(comandos-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(comandos-tests PRIVATE funshi_engine)
 set_target_properties(comandos-tests PROPERTIES
@@ -593,8 +593,8 @@ add_executable(escena-serializacion-tests
 )
 target_include_directories(escena-serializacion-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(escena-serializacion-tests PRIVATE funshi_engine)
 set_target_properties(escena-serializacion-tests PROPERTIES
@@ -618,8 +618,8 @@ add_executable(catalogo-componentes-tests
 )
 target_include_directories(catalogo-componentes-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(catalogo-componentes-tests PRIVATE funshi_engine)
 set_target_properties(catalogo-componentes-tests PROPERTIES
@@ -646,8 +646,8 @@ add_executable(interfaces-juego-tests
 )
 target_include_directories(interfaces-juego-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(interfaces-juego-tests PRIVATE funshi_engine)
 set_target_properties(interfaces-juego-tests PROPERTIES
@@ -671,7 +671,7 @@ add_executable(tilemap-tests
 )
 target_include_directories(tilemap-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 target_link_libraries(tilemap-tests PRIVATE funshi_engine)
 set_target_properties(tilemap-tests PROPERTIES
@@ -696,7 +696,7 @@ add_executable(contrato-render-tests
 )
 target_include_directories(contrato-render-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 target_link_libraries(contrato-render-tests PRIVATE funshi_engine)
 set_target_properties(contrato-render-tests PROPERTIES
@@ -720,7 +720,7 @@ add_executable(prefab-tests
 )
 target_include_directories(prefab-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 target_link_libraries(prefab-tests PRIVATE funshi_engine)
 set_target_properties(prefab-tests PROPERTIES
@@ -748,7 +748,7 @@ add_executable(manifiesto-assets-tests
 target_link_libraries(manifiesto-assets-tests PRIVATE funshi_diagnostics_core)
 target_include_directories(manifiesto-assets-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 set_target_properties(manifiesto-assets-tests PROPERTIES
     CXX_STANDARD 17
@@ -867,7 +867,7 @@ add_executable(interface-component-tests
 target_link_libraries(interface-component-tests PRIVATE funshi_diagnostics_core)
 target_include_directories(interface-component-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 set_target_properties(interface-component-tests PROPERTIES
     CXX_STANDARD 17
@@ -1009,7 +1009,7 @@ add_executable(model-serialization-tests
 target_link_libraries(model-serialization-tests PRIVATE funshi_engine)
 target_include_directories(model-serialization-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 set_target_properties(model-serialization-tests PROPERTIES
     CXX_STANDARD 17
@@ -1257,8 +1257,8 @@ add_executable(inspeccion-escena-tests
 )
 target_include_directories(inspeccion-escena-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(inspeccion-escena-tests PRIVATE funshi_engine)
 set_target_properties(inspeccion-escena-tests PROPERTIES
@@ -1328,7 +1328,7 @@ add_executable(mods-tests
 target_link_libraries(mods-tests PRIVATE funshi_diagnostics_core funshi_miniz)
 target_include_directories(mods-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
     ${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>
 )
 set_target_properties(mods-tests PROPERTIES
@@ -1384,8 +1384,8 @@ add_executable(exportacion-tests
 target_include_directories(exportacion-tests PRIVATE
     ${SRC_DIR}
     ${SRC_DIR}/ImGui
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(exportacion-tests PRIVATE funshi_engine)
 set_target_properties(exportacion-tests PROPERTIES
@@ -1450,8 +1450,8 @@ add_executable(iconos-componentes-tests
 )
 target_include_directories(iconos-componentes-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(iconos-componentes-tests PRIVATE funshi_engine)
 set_target_properties(iconos-componentes-tests PROPERTIES
@@ -1469,7 +1469,7 @@ add_executable(iluminacion-tests
 )
 target_include_directories(iluminacion-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 target_link_libraries(iluminacion-tests PRIVATE funshi_engine)
 set_target_properties(iluminacion-tests PROPERTIES
@@ -1485,8 +1485,8 @@ add_executable(primitivas3d-tests
 )
 target_include_directories(primitivas3d-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(primitivas3d-tests PRIVATE funshi_engine)
 set_target_properties(primitivas3d-tests PROPERTIES
@@ -1503,8 +1503,8 @@ add_executable(malla-regiones-tests
 )
 target_include_directories(malla-regiones-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(malla-regiones-tests PRIVATE funshi_engine)
 set_target_properties(malla-regiones-tests PROPERTIES
@@ -1521,8 +1521,8 @@ add_executable(materiales-regiones-tests
 )
 target_include_directories(materiales-regiones-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(materiales-regiones-tests PRIVATE funshi_engine)
 set_target_properties(materiales-regiones-tests PROPERTIES
@@ -1540,8 +1540,8 @@ add_executable(serializacion-tests
 )
 target_include_directories(serializacion-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(serializacion-tests PRIVATE funshi_engine)
 set_target_properties(serializacion-tests PROPERTIES
@@ -1558,8 +1558,8 @@ add_executable(ui-component-tests
 )
 target_include_directories(ui-component-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
-    ${CMAKE_SOURCE_DIR}/External/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/imgui
 )
 target_link_libraries(ui-component-tests PRIVATE funshi_engine)
 set_target_properties(ui-component-tests PROPERTIES
@@ -1582,7 +1582,7 @@ target_link_libraries(webui-runtime-tests PRIVATE
     funshi_diagnostics_core funshi_glm)
 target_include_directories(webui-runtime-tests PRIVATE
     ${SRC_DIR}
-    ${CMAKE_SOURCE_DIR}/External
+    ${CMAKE_CURRENT_SOURCE_DIR}/External
 )
 set_target_properties(webui-runtime-tests PROPERTIES
     CXX_STANDARD 17
