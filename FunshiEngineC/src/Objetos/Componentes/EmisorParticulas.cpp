@@ -18,7 +18,7 @@
 */
 #include "EmisorParticulas.h"
 
-#include "../../Configuracion/EditorConfig.h"
+#include "../../Configuracion/RaizAssets.h"
 #include "../../Particulas/LectorPerfil.h"
 
 #include <algorithm>
@@ -69,7 +69,7 @@ void EmisorParticulas::recargarPerfil() {
     if (rutaPerfil_.empty()) return;
     auto perfil = std::make_shared<PerfilParticula>();
     std::string error;
-    if (!cargarPerfilDesdeJson(EditorConfig::absolutizarRuta(rutaPerfil_), *perfil,
+    if (!cargarPerfilDesdeJson(RaizAssets::absolutizar(rutaPerfil_), *perfil,
                                error)) {
         errorPerfil_ = error;
         return;
@@ -143,9 +143,9 @@ void EmisorParticulas::serializeComponent(std::ofstream* file) {
     const std::uint8_t activa = activa_ ? 1 : 0;
     file->write(reinterpret_cast<const char*>(&activa), sizeof(activa));
     // La ruta del perfil se persiste relativa a la raiz de assets.
-    escribirPath(file, EditorConfig::relativizarRuta(rutaPerfil_));
+    escribirPath(file, RaizAssets::relativizar(rutaPerfil_));
     // La textura de particula tambien se guarda relativa a la raiz de assets.
-    escribirPath(file, EditorConfig::relativizarRuta(texturaParticula_));
+    escribirPath(file, RaizAssets::relativizar(texturaParticula_));
 }
 
 void EmisorParticulas::deserializeComponent(std::ifstream* file) {

@@ -19,11 +19,14 @@
 #include "SettingsAudioSource.h"
 
 #include "../../../Audio/AudioEngine.h"
+#include "../../../Audio/ExtensionesAudio.h"
 #include "../../../Objetos/GameObject.h"
 #include "../../../Objetos/Componentes/AudioSource.h"
 
 #include <imgui.h>
-#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <string>
 
 SettingsAudioSource::SettingsAudioSource(GameObject* gameObject)
     : SettingsComponent(demangle(typeid(AudioSource).name())), gameObject(gameObject) {}
@@ -34,13 +37,43 @@ void SettingsAudioSource::showDataComponent() {
 
 	ImGui::Text("===Fuente de audio===");
 
-	// Nombre del clip (texto editable): debe coincidir con un clip de la
-	// carpeta Sonidos/ del proyecto. Si no existe, reproducir devuelve -1 y no
-	// suena (tolerante; el clip puede agregarse despues).
-	char buffer[512] = {};
-	std::strncpy(buffer, source->getClip().c_str(), sizeof(buffer) - 1);
-	if (ImGui::InputText("Clip", buffer, sizeof(buffer))) {
-		source->setClip(buffer);
+	// El clip se elige por NOMBRE: el proyecto explora Sonidos/ y registra cada
+	// archivo con el stem (sin extension). El boton es el destino del arrastre
+	// desde el explorador; del archivo soltado se toma ese mismo nombre. No hay
+	// ruta: dos archivos con el mismo nombre en carpetas distintas son el mismo
+	// clip, igual que los ve el motor.
+	const std::string& clip = source->getClip();
+	std::string etiqueta = "[Arrastra un audio de Sonidos/]";
+	if (!clip.empty()) etiqueta = clip;
+
+	ImGui::PushID(source);
+	if (ImGui::Button(etiqueta.c_str())) {
+		// El boton es el destino del arrastre; el click no hace nada.
+	}
+	if (ImGui::BeginDragDropTarget()) {
+		if (const ImGuiPayload* payload =
+		        ImGui::AcceptDragDropPayload("ARCHIVO_PATH")) {
+			const char* rutaSoltada = static_cast<const char*>(payload->Data);
+			// Se filtra aqui y no en el componente: el componente guarda
+			// cualquier nombre porque todos se serializan, y el formato solo
+			// importa al elegir el archivo que se va a registrar.
+			if (rutaSoltada && *rutaSoltada && esArchivoAudio(rutaSoltada)) {
+				source->setClip(
+				    std::filesystem::path(rutaSoltada).stem().string());
+			} else if (rutaSoltada && *rutaSoltada) {
+				std::cerr << "[Audio] el archivo arrastrado no es un formato de "
+				             "audio (wav/ogg/mp3/flac); clip sin asignar: "
+				          << rutaSoltada << std::endl;
+			}
+		}
+		ImGui::EndDragDropTarget();
+	}
+	ImGui::PopID();
+
+	if (!source->getClip().empty()) {
+		ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
+		ImGui::TextUnformatted(source->getClip().c_str());
+		ImGui::PopStyleColor();
 	}
 
 	float volume = source->getVolume();

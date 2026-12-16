@@ -68,6 +68,21 @@ public:
         return nullptr;
     }
 
+    // Version de solo lectura: deja consultar los componentes de un objeto
+    // constante (por ejemplo, para resolver el material de una region sin
+    // poder modificar el objeto).
+    template <typename T>
+    const T* getComponent() const {
+        if (!components || components->isEmpty()) return nullptr;
+        Position<Component*>* position = components->first();
+        while (position != nullptr) {
+            if (auto* component = dynamic_cast<const T*>(position->getElement()))
+                return component;
+            position = (position != components->last()) ? components->next(position) : nullptr;
+        }
+        return nullptr;
+    }
+
     virtual ListaDE<Component*>* getComponents() = 0;
 
 protected:

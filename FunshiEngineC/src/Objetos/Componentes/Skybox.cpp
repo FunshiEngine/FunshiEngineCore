@@ -21,7 +21,7 @@
 #include <iostream>
 #include <cstdint>
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 
 void Skybox::serializeComponent(std::ofstream* file) {
     // Las seis caras se guardan relativas a la raiz de assets del proyecto
@@ -29,7 +29,7 @@ void Skybox::serializeComponent(std::ofstream* file) {
     // Script), para que la escena siga valida al renombrar o mover el proyecto
     // entero. Las que caen fuera de la raiz se guardan tal cual.
     auto escribirRuta = [file](const std::string& ruta) {
-        const std::string aGuardar = EditorConfig::relativizarRuta(ruta);
+        const std::string aGuardar = RaizAssets::relativizar(ruta);
         uint32_t len = static_cast<uint32_t>(aGuardar.size());
         file->write(reinterpret_cast<const char*>(&len), sizeof(len));
         if (len > 0) file->write(aGuardar.data(), len);
@@ -57,7 +57,7 @@ void Skybox::deserializeComponent(std::ifstream* file) {
         }
         // Las escenas nuevas guardan la ruta relativa a la raiz de assets; las
         // legacy guardaban la absoluta, que desde aqui se deja intacta.
-        ruta = EditorConfig::absolutizarRuta(guardada);
+        ruta = RaizAssets::absolutizar(guardada);
     };
 
     leerRuta(caraMasX);

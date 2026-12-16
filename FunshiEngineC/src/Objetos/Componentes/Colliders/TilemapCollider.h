@@ -20,6 +20,8 @@
 #define TILEMAPCOLLIDER_H
 #include "Collider.h"
 
+#include <vector>
+
 class GameObject;
 
 // Collider de un Tilemap: arma una shape compuesta con una caja por tramo
@@ -27,12 +29,20 @@ class GameObject;
 // Tilemap del propio objeto (owner), no de campos propios; al editar los tiles
 // hay que invalidar la shape para reconstruirla (la GUI lo hace al recargar la
 // colision).
+//
+// `btCompoundShape` no es duenio de sus hijos: las cajas de cada tramo se
+// guardan aqui para liberarlas al reconstruir la shape y al destruir el
+// collider (si no, cada invalidacion filtra una caja por tramo).
 class TilemapCollider : public Collider {
 public:
     TilemapCollider(float radio, Transform* transformOfDadObject,
                     GameObject* owner = nullptr);
+    ~TilemapCollider() override;
 
     std::unique_ptr<btCollisionShape> createCollisionShape() override;
     void dibujarCollider() override;
+
+private:
+    std::vector<btCollisionShape*> cajas_;
 };
 #endif

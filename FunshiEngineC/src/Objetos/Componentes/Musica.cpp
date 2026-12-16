@@ -18,8 +18,8 @@
 */
 #include "Musica.h"
 
-#include "../../Audio/AudioEngine.h"
-#include "../../Configuracion/EditorConfig.h"
+#include "../../Audio/GestorMusica.h"
+#include "../../Configuracion/RaizAssets.h"
 #include "Herramientas/LimitesSerializacion.h"
 
 #include <iostream>
@@ -32,7 +32,7 @@ void Musica::serializeComponent(std::ofstream* file) {
     const std::size_t cantidad = rutas.size();
     file->write(reinterpret_cast<const char*>(&cantidad), sizeof(cantidad));
     for (const std::string& ruta : rutas) {
-        const std::string rutaGuardada = EditorConfig::relativizarRuta(ruta);
+        const std::string rutaGuardada = RaizAssets::relativizar(ruta);
         const std::size_t len = rutaGuardada.size();
         file->write(reinterpret_cast<const char*>(&len), sizeof(len));
         if (len > 0)
@@ -79,7 +79,7 @@ void Musica::deserializeComponent(std::ifstream* file) {
         }
         // Escena nueva: relativa a la raiz de assets; sin raiz (sin proyecto) la
         // ruta se queda como esta.
-        rutas.push_back(EditorConfig::absolutizarRuta(ruta));
+        rutas.push_back(RaizAssets::absolutizar(ruta));
     }
 
     file->read(reinterpret_cast<char*>(&volume), sizeof(float));
@@ -109,13 +109,14 @@ void Musica::moverRuta(std::size_t desde, std::size_t hasta) {
 
 void Musica::reproducir() {
     if (!motor || rutas.empty()) return;
-    // El motor recibe la lista entera (es la que se sigue al pasar a la pista
-    // siguiente) y arranca por la primera.
-    motor->establecerMusicas(rutas, repetirLista);
-    motor->reproducirMusica(rutas.front(), volume, duracionFundido);
+    // El reproductor recibe la lista entera (es la que se sigue al pasar a la
+    // pista siguiente) y arranca por la primera.
+    motor->establecerPistas(rutas);
+    motor->establecerRepetirLista(repetirLista);
+    motor->reproducir(rutas.front(), volume, duracionFundido);
 }
 
 void Musica::detener() {
     if (!motor) return;
-    motor->detenerMusica(duracionFundido);
+    motor->detener(duracionFundido);
 }

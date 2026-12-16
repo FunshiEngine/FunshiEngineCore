@@ -27,6 +27,8 @@
 #endif
 
 #include "../src/Scenes/GameScene.h"
+#include "../src/GUI/SceneGUI/EditorSceneView.h"
+#include "../src/Scenes/OperacionGizmo.h"
 #include "../src/Audio/AudioEngine.h"
 #include "../src/GUIManager/GUIManager.h"
 #include "../src/Configuracion/EditorConfig.h"
@@ -49,6 +51,7 @@
 #include "../src/Ventana.h"
 #include "../src/Input/EditorInput.h"
 #include "../src/Rendering/Backend/IRenderBackend.h"
+#include "../src/Rendering/Backend/ComposicionBackend.h"
 #include "../src/Diagnosticos/RegistroDiagnosticos.h"
 #include "../src/ExcepcionesCPP/RuntimeException.h"
 #ifdef FUNSHI_CEF
@@ -60,6 +63,7 @@
 #include <ctime>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <typeinfo>
 #include <utility>
 #include <filesystem>
@@ -307,11 +311,23 @@ static int EjecutarMotor(int argc, char* argv[])
     inicio.mensaje = "Editor iniciado";
     RegistroDiagnosticos::global().registrar(std::move(inicio));
 
+    // Punto de composicion (S6): el ejecutable elige el backend concreto. Sin
+    // una variante enlazada, Core monta el nulo para que el editor arranque
+    // aunque no haya API grafica implementada.
+    auto fabricaBackend =
+        Rendering::Backend::crearFabricaBackendDelEjecutable();
+    Rendering::Backend::instalarBackend(fabricaBackend->crear());
+    std::cout << "[render] Fabrica de backend: " << fabricaBackend->id()
+              << std::endl;
+
     Ventana* auxVentana = new Ventana();
     auxVentana->initVentana();
     GLFWwindow* window = auxVentana->getWindow();
     GUIManager* managerOfGUI = new GUIManager(window);
-    GameScene* scene = new GameScene(managerOfGUI);
+    GameScene* scene = new GameScene();
+    // La vista de editor engancha la escena al GUIManager y dibuja los paneles
+    // que la acompanan (jerarquia, inspector, vistas previas y camaras).
+    EditorSceneView editorView(*managerOfGUI, *scene);
     MenuGUI* mainMenu = managerOfGUI->getMenuGUI();
     TreeFilesInterface* treeFilesInterface = managerOfGUI->getTreeFilesGUI();
     ContentFolderInterface* contentFolderInterface = managerOfGUI->getContentFolderGUI();
@@ -423,7 +439,8 @@ static int EjecutarMotor(int argc, char* argv[])
     scene->setVentanaCamarasAbierta(editorConfig.datos().ventanaCamarasAbierta);
     scene->setSensibilidadMovimientoCamara(
         editorConfig.datos().sensibilidadMovimientoCamara);
-    scene->setGizmoOperation(editorConfig.datos().gizmoOperacion);
+    scene->setGizmoOperation(
+        operacionDesdeNumero(editorConfig.datos().gizmoOperacion));
     scene->setGizmoGlobal(editorConfig.datos().gizmoGlobal);
     scene->setApariencia(editorConfig.datos().apariencia);
     scene->setSensibilidadCamara(editorConfig.datos().sensibilidadCamara);
@@ -587,7 +604,8 @@ static int EjecutarMotor(int argc, char* argv[])
                 mainMenu->setVolumenMaestro(cfg.volumenMaestro);
                 mainMenu->setApariencia(cfg.apariencia);
                 scene->setVentanaCamarasAbierta(cfg.ventanaCamarasAbierta);
-                scene->setGizmoOperation(cfg.gizmoOperacion);
+                scene->setGizmoOperation(
+                    operacionDesdeNumero(cfg.gizmoOperacion));
                 scene->setGizmoGlobal(cfg.gizmoGlobal);
                 scene->setActiveCameraById(cfg.camaraActivaId);
                 managerOfGUI->restaurarEstadosVentanas(cfg.estadoVentanas);
@@ -794,6 +812,7 @@ static int EjecutarMotor(int argc, char* argv[])
                 ImGui::EndDisabled();
                 ImGui::PopStyleVar();
                 scene->gameScene();
+                editorView.frame();
                 managerOfGUI->getDockSpaceGUI()->repararVentanasFlotantes();
             }
             // El estado abierto/cerrado del menu de inicio lo gobierna el

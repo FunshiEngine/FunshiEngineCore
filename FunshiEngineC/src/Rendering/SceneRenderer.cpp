@@ -51,7 +51,7 @@
 #include "Shaders/ShaderProgram.h"
 
 #include "../Configuracion/Apariencia.h"
-#include "../Configuracion/EditorConfig.h"
+#include "../Configuracion/RaizAssets.h"
 #include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
 #include "../Iluminacion/LightSystem.h"
 #include "../Objetos/Componentes/CameraComponent.h"
@@ -354,12 +354,12 @@ bool SceneRenderer::dibujarSkyboxCubemap(const Skybox* skybox,
     // inspector puede ser relativa, y sin resolverla terminaria buscandose
     // contra el directorio de trabajo del proceso en vez de contra el proyecto.
     std::string rutas[6] = {
-        EditorConfig::absolutizarRuta(skybox->getCaraMasX()),
-        EditorConfig::absolutizarRuta(skybox->getCaraMenosX()),
-        EditorConfig::absolutizarRuta(skybox->getCaraMasY()),
-        EditorConfig::absolutizarRuta(skybox->getCaraMenosY()),
-        EditorConfig::absolutizarRuta(skybox->getCaraMasZ()),
-        EditorConfig::absolutizarRuta(skybox->getCaraMenosZ())
+        RaizAssets::absolutizar(skybox->getCaraMasX()),
+        RaizAssets::absolutizar(skybox->getCaraMenosX()),
+        RaizAssets::absolutizar(skybox->getCaraMasY()),
+        RaizAssets::absolutizar(skybox->getCaraMenosY()),
+        RaizAssets::absolutizar(skybox->getCaraMasZ()),
+        RaizAssets::absolutizar(skybox->getCaraMenosZ())
     };
 
     for (int i = 0; i < 6; ++i) {

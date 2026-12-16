@@ -77,13 +77,12 @@ bool ProjectManager::crearEstructuraProyecto(const std::string& nombre) {
     const std::string sonidos = ProjectPaths::directorioSonidos(nombre);
     const std::string binScene = ProjectPaths::rutaSceneDir(nombre);
 
-    const std::string proyectoDir = ProjectPaths::directorioProyecto(nombre);
-    const std::string sonidosViejo = proyectoDir + "/Sonidos";
-
-    bool viejoExiste = std::filesystem::exists(sonidosViejo, ec);
-    bool nuevoExiste = std::filesystem::exists(sonidos, ec);
-
-    if (viejoExiste && !nuevoExiste) {
+    // Migracion de Sonidos: versiones anteriores dejaban la carpeta en la raiz
+    // del proyecto; ahora es un asset mas bajo src<nombre>/. Se mueve sin
+    // perder los clips y solo si el destino todavia no existe.
+    const std::string sonidosViejo = ProjectPaths::directorioProyecto(nombre) + "/Sonidos";
+    if (std::filesystem::exists(sonidosViejo, ec) &&
+        !std::filesystem::exists(sonidos, ec)) {
         std::filesystem::create_directories(ProjectPaths::directorioSrc(nombre), ec);
         std::filesystem::rename(sonidosViejo, sonidos, ec);
         if (ec) {
@@ -116,6 +115,10 @@ bool ProjectManager::crearEstructuraProyecto(const std::string& nombre) {
         }
     }
 
+    // Solo la estructura que el motor usa: los datos del proyecto (Memory) y
+    // la raiz de assets (src<nombre>). Las carpetas de assets del usuario
+    // (sonidos, scripts, mods...) las crea el usuario, desde el explorador,
+    // cuando las necesita.
     return crearDirs(mem + "/Binarios/Scene", ec) &&
            crearDirs(src, ec) &&
            crearDirs(binScene, ec);
@@ -126,6 +129,9 @@ void ProjectManager::asegurarEstructuraBase() {
     std::filesystem::create_directories(ProjectPaths::directorioProyects(), ec);
     std::filesystem::create_directories(ProjectPaths::directorioConfiguraciones(), ec);
     std::filesystem::create_directories(ProjectPaths::directorioExportaciones(), ec);
+    // Carpeta global de mods del motor: el descubrimiento la recorre al
+    // arrancar y el usuario deja ahi los .fmod que instala a mano.
+    std::filesystem::create_directories(ProjectPaths::directorioMods(), ec);
 
     migrarProyectosAntiguos();
     migrarConfiguracionGlobal();
@@ -175,7 +181,7 @@ bool ProjectManager::crearProyecto(const std::string& nombre) {
         return true;
     }
 
-    // Proyecto ya existe, pero puede necesitar migración (ej. Sonidos en raiz antigua)
+    // Proyecto ya existe: se completa la estructura que le falta.
     return crearEstructuraProyecto(nombre);
 }
 
@@ -201,11 +207,12 @@ bool ProjectManager::crearProyectoNuevo(const std::string& nombre,
         return false;
     }
 
+    // El motor solo crea sus dos carpetas: los datos del proyecto (Memory) y
+    // la raiz de assets (src<nombre>). Las carpetas de assets del usuario
+    // (sonidos, scripts, mods...) las crea el usuario cuando las necesita.
     const std::vector<fs::path> directorios = {
         fs::path(ProjectPaths::directorioMemory(nombre)) / "Binarios" / "Scene",
-        fs::path(ProjectPaths::directorioSrc(nombre)),
-        fs::path(ProjectPaths::directorioSonidos(nombre)),
-        fs::path(ProjectPaths::directorioScripts(nombre))};
+        fs::path(ProjectPaths::directorioSrc(nombre))};
     std::vector<fs::path> creados;
     for (const fs::path& directorio : directorios) {
         error.clear();

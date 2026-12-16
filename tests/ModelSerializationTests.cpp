@@ -104,13 +104,16 @@ int main() {
               "stream alineado tras path corto");
     }
 
-    // 2. Regresion: path de 117 bytes (el real de la escena que abortaba).
+    // 2. Regresion: path largo (mas de 100 bytes, el real de la escena que
+    //    abortaba). El path literal ronda los 117; lo importante es que supere
+    //    el buffer historico de 100, no un conteo exacto que cambia con el
+    //    nombre del proyecto.
     {
-        const fs::path archivo = base / "117bytes.bin";
+        const fs::path archivo = base / "pathLargo.bin";
         const std::string path =
             "/home/ggmaster/Projects/FunshiEngineC/FunshiEngineC/build/"
             "MotorGrafico/NuevoProyecto/srcNuevoProyecto/Personaje.obj";
-        CHECK(path.size() == 117, "el path de regresion mide 117 bytes");
+        CHECK(path.size() > 100, "el path de regresion supera 100 bytes");
         {
             Model modelo;
             modelo.setPath(path);
@@ -121,9 +124,9 @@ int main() {
         Model modelo;
         std::ifstream in(archivo, std::ios::binary);
         modelo.loadComponent(&in);
-        CHECK(modelo.getPath() == path, "path de 117 bytes round-trip");
+        CHECK(modelo.getPath() == path, "path largo round-trip");
         CHECK(leerPayloadCrudo(in) == marcador,
-              "stream alineado tras path de 117 bytes");
+              "stream alineado tras path largo");
     }
 
     // 3. Path mas largo que el buffer: se conserva lo que entra (4095) y el

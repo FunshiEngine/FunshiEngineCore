@@ -22,16 +22,16 @@
 // completa de configuracion del proyecto (ConfigPersistence, ProjectPaths,
 // ProjectManager, nlohmann, etc.).
 #include "../FunshiEngineC/src/Configuracion/EditorConfig.h"
+#include "../FunshiEngineC/src/Configuracion/RaizAssets.h"
 
 std::string EditorConfig::relativizarRuta(const std::string& rutaAbsoluta) {
-    return rutaAbsoluta;
+    return RaizAssets::relativizar(rutaAbsoluta);
 }
 
 std::string EditorConfig::absolutizarRuta(const std::string& rutaGuardada) {
-    return rutaGuardada;
+    return RaizAssets::absolutizar(rutaGuardada);
 }
 
 const std::string& EditorConfig::raizAssetsFijada() noexcept {
-    static const std::string vacio;
-    return vacio;
+    return RaizAssets::ruta();
 }

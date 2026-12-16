@@ -19,6 +19,7 @@
 #ifndef GAMESCENE_H
 #define GAMESCENE_H
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,15 +35,15 @@
 #include "../Audio/AudioClipsManager.h"
 #include "../WebUI/VistasWebUI.h"
 #include "../WebUI/EstadoInterfaces.h"
+
+enum class OperacionGizmo : int;
+
 class CameraComponent;
 class EditorController;
 class Transform;
-class GUIManager;
 class GameObject;
 class PhysicsEngine;
-class SceneMenuBarInterface;
 class SceneRegistry;
-class SceneSelectedInterface;
 class SceneSerializer;
 class AssimpMeshLoader;
 class AssetManager;
@@ -51,13 +52,17 @@ class Script;
 class SceneRenderer;
 class AudioEngine;
 class MiniAudioBackend;
-class GizmoController;
+class GestorMusica;
+class IMusicaBackend;
+class IEditorGizmo;
 
 class GameScene {
 private:
-    GUIManager* managerGUI;
-    SceneSelectedInterface* selecteableGUI = nullptr;
-    SceneMenuBarInterface* menuBarGUI = nullptr;
+    // Hooks del editor (S2): la escena no conoce GUIManager ni sus ventanas.
+    // El EditorSceneView los conecta para reconstruir la jerarquia tras cargar
+    // una escena y para publicar avisos en la barra de estado.
+    std::function<void()> alReconstruirEscena_;
+    std::function<void(const std::string&)> mensajeSink_;
     CameraComponent* activeCamera = nullptr;
     GameObject* activeCameraObject = nullptr;
     // Camara elegida con "Usar" en la ventana Camaras. Con nullptr la activa
@@ -93,6 +98,11 @@ private:
     // Motor de audio (facade, hilo de trabajo propio). Siempre existe aunque
     // el backend de miniaudio no pueda iniciar (falla silenciosa -> mudo).
     std::unique_ptr<AudioEngine> audioEngine;
+    // Reproductor de musica: modulo aparte del AudioEngine (que es solo
+    // efectos). El backend por defecto no tiene device; la variante puede
+    // instalar uno real antes de entrar en play.
+    std::unique_ptr<IMusicaBackend> musicaBackend;
+    std::unique_ptr<GestorMusica> gestorMusica;
     // Consulta de teclado para scripts (GLFW key names). EditorInput vive en
     // main.cpp para la camara; este es un canal independiente de solo lectura
     // que se alimenta de los mismos callbacks.
@@ -129,11 +139,10 @@ private:
     // fondo del viewport y el color de la grilla (modo B/N); el estilo ImGui
     // lo aplica main con TemaEditor.
     Apariencia apariencia;
-    // Gizmo de manipulacion de transforms (ImGuizmo): seleccion por clic
-    // (picking) y manipulación del transform del objetivo, extraido de
-    // gameScene() a su propio modulo. Se construye en el cuerpo del ctor (la
-    // seleccion la inyecta GUIManager en el cuerpo) y vive toda la escena.
-    std::unique_ptr<GizmoController> gizmoController_;
+    // Gizmo de manipulacion de transforms (editor). La escena solo ve la
+    // interfaz IEditorGizmo: el EditorSceneView inyecta la implementacion y en
+    // el runtime queda nulo. Asi Core no compila ni enlaza ImGuizmo.
+    IEditorGizmo* gizmoController_ = nullptr;
     // Vistas web vivas de las interfaces de juego activas (una por interfaz):
     // pintarInterfacesJuego() las carga/avanza/descarga. La GUI las dibuja con
     // el handle de textura que entrega el runtime web; el backend nulo no
@@ -148,6 +157,8 @@ private:
     // gestor de proyectos antes de cargar la escena; gobierna la siembra de la
     // grilla, la posicion de la camara inicial y (fase de render) el modo 2D.
     DimensionProyecto dimensionProyecto = DimensionProyecto::TresD;
+    // Overlay de interfaces de juego a pantalla completa (solo runtime).
+    bool hudJuegoVisible_ = false;
 
     void asegurarGrilla();
     void configurarResolverObjetosScripts();
@@ -160,19 +171,10 @@ private:
     bool restaurarSnapshotSimulacion();
     void eliminarSnapshotSimulacion() noexcept;
     void limpiarRuntimeSimulacion();
-    // Muestra las vistas previas del SceneRenderer (textura FBO por camara con
-    // "Vista previa" activo) como ventanas ImGui.
-    void pintarViewportsGUI();
-
     // Dibuja el overlay de las interfaces de juego (HUD) de la escena. Se llama
     // desde gameScene() para que exista tambien en el juego exportado, donde no
     // hay GUI del editor.
     void pintarInterfacesJuego();
-
-    // Ventana dockable con la vista web de la interfaz del objeto seleccionado
-    // (preview del editor). Solo corre con GUI del editor; en el juego
-    // exportado no hay seleccion ni ventana.
-    void pintarVistaInterfaz();
 
     // Cola de compilacion de scripts (play mode). Cada script se agenda y se
     // procesa en DOS fases para que la barra de estado muestre "Compilando X
@@ -204,7 +206,7 @@ private:
     void limpiarColaCompilacion();
 
 public:
-    GameScene(GUIManager* managerGUI);
+    GameScene();
     ~GameScene();
 
     ListaDE<GameObject*>* getGameObjectsScene();
@@ -224,14 +226,58 @@ public:
     // del proyecto. La llama main al arrancar y al cambiar de proyecto.
     void configurarProyecto(const std::string& nombreProyecto);
     AudioEngine* getAudioEngine() const noexcept;
-    void GUI();
-    void pintarVentanaCamaras();
+
+    // Costura con el editor (S2): la escena no incluye cabeceras de GUI. El
+    // EditorSceneView inyecta dos hooks: uno para que la jerarquia y el
+    // inspector se reenganchen cuando una carga o restauracion reconstruye la
+    // escena, y otro para publicar mensajes en la barra de estado. Sin editor
+    // (juego exportado) ambos quedan vacios y la escena no hace nada extra.
+    void conectarEditor(std::function<void()> alReconstruirEscena,
+                        std::function<void(const std::string&)> mensaje);
+    void desconectarEditor();
+
+    // Inyeccion del gizmo del editor. La escena NO lo posee: el EditorSceneView
+    // lo crea y lo destruye, y debe quitar el puntero antes de liberarlo. En el
+    // runtime nunca se llama (queda nulo y no hay gizmo).
+    void setEditorGizmo(IEditorGizmo* gizmo) noexcept { gizmoController_ = gizmo; }
+
+    // Accesos que necesita la vista de editor (no implican GUI en Core).
+    SceneRegistry* getSceneRegistry() const noexcept { return sceneRegistry.get(); }
+    EventBus* getEventBus() noexcept { return &events; }
+    SceneRenderer* getSceneRenderer() const noexcept { return sceneRenderer.get(); }
+    float getDeltaTime() const noexcept { return deltaTime; }
+    VistasWebUI& vistasWebUI() noexcept { return vistasWebUI_; }
+    EstadoInterfaces* estadoInterfaces() noexcept { return &estadoInterfaces_; }
+    bool* direccionStart() noexcept { return &start; }
+    bool* direccionModoJuego() noexcept { return &modoJuego; }
+    bool* direccionPausaSimulacion() noexcept { return &simulacionPausada; }
+    bool* direccionVentanaCamaras() noexcept { return &ventanaCamarasAbierta; }
+    bool* direccionGizmoGlobal() noexcept;
+    GameObject* getRequestedActiveCamera() const noexcept {
+        return requestedActiveCamera;
+    }
+    void setRequestedActiveCamera(GameObject* object) noexcept {
+        requestedActiveCamera = object;
+    }
+    GameObject* getActiveCameraObject() const noexcept {
+        return activeCameraObject;
+    }
+    bool overlayProgresoVisible() const noexcept {
+        return overlayProgresoVisible_;
+    }
+    bool overlayResultadoVisible() const noexcept {
+        return overlayResultadoVisible_;
+    }
+
+    // El juego exportado dibuja el HUD de las interfaces de juego encima de la
+    // escena. En el editor se previsualiza en una ventana, no como overlay.
+    void setHUDJuegoVisible(bool visible) noexcept { hudJuegoVisible_ = visible; }
     void update(float deltaTime);
     void registrarTeclaScript(int key, int action);
     void registrarMouseScript(double x, double y);
     void gameScene();
-    void setGizmoOperation(int operation);
-    int getGizmoOperation() const;
+    void setGizmoOperation(OperacionGizmo operation);
+    OperacionGizmo getGizmoOperation() const;
     // Sistema de coordenadas del gizmo (LOCAL con rotacion de los ejes del
     // objeto, o GLOBAL con los ejes del mundo fijos). Se persiste por proyecto.
     bool isGizmoGlobal() const noexcept;

@@ -772,9 +772,9 @@ CatalogoPropiedades::CatalogoPropiedades() {
     // --- AudioSource -----------------------------------------------------
     registrar("AudioSource", {
         propiedadTexto<AudioSource>(
-            "clipPath", "Archivo de sonido",
-            [](AudioSource* a) { return a->getRutaClip(); },
-            [](AudioSource* a, const std::string& v) { a->setRutaClip(v); }),
+            "clip", "Clip de audio",
+            [](AudioSource* a) { return a->getClip(); },
+            [](AudioSource* a, const std::string& v) { a->setClip(v); }),
         propiedadFlotante<AudioSource>(
             "volume", "Volumen",
             [](AudioSource* a) { return a->getVolume(); },

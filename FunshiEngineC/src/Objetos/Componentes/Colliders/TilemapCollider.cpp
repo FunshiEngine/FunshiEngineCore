@@ -88,7 +88,16 @@ TilemapCollider::TilemapCollider(float radio, Transform* transformOfDadObject,
                                  GameObject* owner)
     : Collider(radio, transformOfDadObject, owner) {}
 
+TilemapCollider::~TilemapCollider() {
+    for (btCollisionShape* caja : cajas_) delete caja;
+}
+
 std::unique_ptr<btCollisionShape> TilemapCollider::createCollisionShape() {
+    // La shape compuesta anterior ya se libero (Collider::collisionShape), pero
+    // sus cajas no: btCompoundShape no las posee. Se liberan antes de rearmar.
+    for (btCollisionShape* caja : cajas_) delete caja;
+    cajas_.clear();
+
     auto* compound = new btCompoundShape();
 
     Tilemap* tilemap = owner ? owner->getComponent<Tilemap>() : nullptr;
@@ -101,6 +110,7 @@ std::unique_ptr<btCollisionShape> TilemapCollider::createCollisionShape() {
             transformada.setOrigin(
                 btVector3(tramo.centroX, tramo.centroY, 0.0f));
             compound->addChildShape(transformada, caja);
+            cajas_.push_back(caja);
         }
     }
     return std::unique_ptr<btCollisionShape>(compound);

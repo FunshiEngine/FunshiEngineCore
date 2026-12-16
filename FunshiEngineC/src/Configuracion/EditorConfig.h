@@ -68,6 +68,11 @@ public:
         DimensionProyecto dimension = DimensionProyecto::TresD;
         // stateGUI de cada ventana por su WindowName.
         std::map<std::string, bool> estadoVentanas;
+        // Mods activos por id -> habilitado. Los del motor se persisten en
+        // Configuracion.json y los del proyecto en ConfiguracionProyecto.json
+        // (dos mapas porque el ambito decide que archivo los guarda).
+        std::map<std::string, bool> modsMotor;
+        std::map<std::string, bool> modsProyecto;
         // Apariencia del editor (tema, modo B/N, acento de la UI y fondo 3D).
         // En la version 2 del archivo para permitir migracion tolerante.
         Apariencia apariencia;
@@ -121,9 +126,7 @@ public:
     // Ruta del layout de ventanas de ImGui: <directorioMemory>/imgui.ini
     static std::string rutaImguiIni(const std::string& nombreProyecto = "Nuevo Proyecto");
 
-    // Carpeta de assets de audio del proyecto (clips descubiertos por
-    // AudioClipsManager): vive dentro del src para que el explorador de
-    // archivos (raiz src<nombre>) la liste junto a los demas assets:
+    // Carpeta de clips de audio del proyecto (assets del usuario):
     // <directorioProyecto>/src<nombreProyecto>/Sonidos
     static std::string directorioSonidos(const std::string& nombreProyecto = "Nuevo Proyecto");
 
@@ -144,12 +147,12 @@ public:
 
     // Crea en disco la estructura de carpetas requerida para el proyecto:
     //   <directorioBase>/Proyects/<nombreProyecto>/Memory/Binarios/Scene
-    //   <directorioBase>/Proyects/<nombreProyecto>/src<nombreProyecto>/Sonidos
     //   <directorioBase>/Proyects/<nombreProyecto>/src<nombreProyecto>
     //   <directorioBase>/Configuraciones/Configuracion.json
     //   <directorioBase>/Exportaciones/
-    // Migra proyectos previos de la estructura antigua (directamente bajo MotorGrafico/)
-    // a la nueva estructura MotorGrafico/Proyects/
+    // Las carpetas de assets (sonidos, scripts, mods) las crea el usuario.
+    // Migra proyectos previos de la estructura antigua (directamente bajo FunshiEngine-DATA/)
+    // a la nueva estructura FunshiEngine-DATA/Proyects/
     static void asegurarEstructuraProyecto(const std::string& nombreProyecto = "Nuevo Proyecto");
 
     // Asegura la estructura base de datos del motor (Proyects/,

@@ -34,11 +34,17 @@
 #include "../GUI/SceneGUI/SceneMenuBarInterface.h"
 #include "../GUI/DockSpaceGUI/DockSpaceInterface.h"
 #include "../GUI/Estado/StatusBarInterface.h"
+#include "../GUI/Estado/EstadoInterfazImGui.h"
+#include "../GUI/Navegacion/SidebarOrbitaGUI.h"
 #include "../GUI/Terminal/TerminalInterface.h"
 #include "../GUI/ModsGUI/PanelesModsInterface.h"
 #include "../GUI/EfectosGUI/AnimacionesParticulasInterface.h"
 #include "../Herramientas/IconosGUI/IconosGUI.h"
+#include "../Herramientas/IconosGUI/CatalogoIconos.h"
+#include "../Herramientas/IconosGUI/ReglaIconoCatalogo.h"
 #include "../FileManager/FileManager.h"
+#include "../FileManager/PortapapelesSistema.h"
+#include "../FileManager/ReceptorDropGlfw.h"
 #include "../Estructuras/ListasEnlazadas/ListasConPrioridad/PriorityListaDE.h"
 #include "../Events/EditorEventBus.h"
 
@@ -48,6 +54,7 @@ class EditorController;
 class EventBus;
 class GameObject;
 class AudioEngine;
+class IPreviewMaterial;
 
 using namespace std;
 
@@ -69,6 +76,10 @@ private:
 	std::unique_ptr<TreeFilesInterface> treeFilesGUI;
 	std::unique_ptr<DockSpaceInterface> dockSpaceGUI;
 	std::unique_ptr<IconosGUI> iconosGUI;
+	// Iconos de componente: la regla lee el catalogo (que es la fuente unica
+	// del icono de cada tipo) y el resolvedor lo pinta en el inspector.
+	std::unique_ptr<ReglaIconoCatalogo> reglaIconos;
+	std::unique_ptr<CatalogoIconos> resolutorIconos;
 	EditorController* editor = nullptr;
 	std::unique_ptr<ContentFolderInterface> contentOfThisFolder;
 	std::unique_ptr<StatusBarInterface> statusBarGUI;
@@ -92,14 +103,22 @@ private:
 	std::unique_ptr<ReceptorDropGlfw> receptorDrop;
 	// Motor de audio inyectado por la escena para el inspector de AudioSource.
 	AudioEngine* audioMotor = nullptr;
+	// Vista previa de material (inyectada por la escena).
+	IPreviewMaterial* previewMaterial = nullptr;
 
 	// Canal de eventos de GUI interna (ARQUITECTURA_ESTADOS_GUI.md §4.2B).
 	// El dueño del bus es GUIManager (su registro central de ventanas): el
 	// menu, la escena y main publican/suscriben sin conocerse entre si.
 	EditorEventBus eventosEditor;
 
-	// Ventanas cuyo stateGUI se persiste. Helper unico para que restaurar y
-	// obtener no se desincronicen al agregar una ventana nueva.
+	// Registro de ventanas del editor: cada ventana se registra al crearse y
+	// el gestor no lleva una lista fija. Asi, restaurar el estado, obtenerlo o
+	// alternar la visibilidad de una ventana no se desincronizan al agregar
+	// una nueva, y una ventana que viva fuera del gestor (un panel de un mod,
+	// por ejemplo) puede registrarse aqui.
+	std::vector<GeneralUserInterface*> ventanas_;
+
+	// Ventanas cuyo stateGUI se persiste (las registradas).
 	std::vector<GeneralUserInterface*> ventanasPersistentes() const;
 
 public:
@@ -141,6 +160,14 @@ public:
 
 	// La escena inyecta su AudioEngine (para el inspector de AudioSource).
 	void setAudioEngine(AudioEngine* motor);
+
+	// La escena inyecta su vista previa de material (la esfera de muestra del
+	// panel del material). Puede ser nullptr.
+	void setPreviewMaterial(IPreviewMaterial* preview);
+
+	// Registra una ventana del editor en el registro central: su estado se
+	// persiste con el resto y se puede alternar por nombre desde el menu.
+	void registrarVentana(GeneralUserInterface* ventana);
 
 	// Configura la ruta y el nombre del proyecto en el explorador de archivos
 	void configurarProyecto(const std::string& nombreProyecto);

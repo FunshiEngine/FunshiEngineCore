@@ -36,6 +36,7 @@
 #include "Skybox/SettingsSkybox.h"
 #include "Sprite/SettingsSpriteRenderer.h"
 #include "../../Objetos/Componentes/CatalogoComponentes.h"
+#include "CatalogoPaneles.h"
 #include "../../Objetos/PrefabLibrary.h"
 #include "../../Objetos/Prefab.h"
 #include "../../Objetos/GameObject.h"
@@ -68,6 +69,13 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+
+namespace {
+// Tamano del icono del componente en el inspector (en pixeles). Se dibuja al
+// 15% mas grande que antes (16 -> 18.4): a 16 se perdia el detalle del icono
+// de los componentes pequenos.
+constexpr float kTamanoIconoComponente = 18.4f;
+} // namespace
 
 SettingsObjectInterface::SettingsObjectInterface(GameObject* object,
                                                  bool stateGUI)
@@ -225,11 +233,12 @@ void SettingsObjectInterface::crearSettingsFaltantes() {
 	if (!object) return;
 	const int creadosAntes = listaDESettingsComponent->tam();
 
-	ContextoPanel contexto;
+	CatalogoPaneles::ContextoPanel contexto;
 	contexto.object = object;
 	contexto.editor = editor;
 	contexto.audio = audioMotor;
 	contexto.dimension = dimensionProyecto();
+	contexto.preview = previewMaterial_;
 
 	ListaDE<Component*>* componentes = object->getComponents();
 	if (componentes && !componentes->isEmpty()) {
@@ -237,7 +246,7 @@ void SettingsObjectInterface::crearSettingsFaltantes() {
 		// que el orden de los paneles sea estable y definido en un solo lugar.
 		for (const DescriptorComponente& descriptor :
 		     CatalogoComponentes::instancia().descriptores()) {
-			if (!descriptor.crearPanel) continue;
+			if (!CatalogoPaneles::instancia().tiene(descriptor.nombre)) continue;
 			Position<Component*>* posicion = componentes->first();
 			while (posicion != nullptr) {
 				Component* componente = posicion->getElement();
@@ -245,7 +254,8 @@ void SettingsObjectInterface::crearSettingsFaltantes() {
 				    demangle(typeid(*componente).name()) == descriptor.nombre &&
 				    !tieneSettingsPara(componente)) {
 					std::unique_ptr<SettingsComponent> panel =
-					    descriptor.crearPanel(componente, object, contexto);
+					    CatalogoPaneles::instancia().crear(
+					        descriptor.nombre, componente, object, contexto);
 					if (panel)
 						listaDESettingsComponent->addLast(panel.release());
 				}
@@ -407,6 +417,20 @@ void SettingsObjectInterface::contentGUI() {
 
 			// Asegurar que compName no esté vacío
 			if (compName.empty()) compName = "Componente";
+
+			// Icono del componente a la izquierda de su nombre. Se dibuja antes
+			// del encabezado (y antes de SetNextItemOpen, que aplica al
+			// encabezado): si se dibujara despues, el popup contextual y el
+			// arrastre quedarian anclados al icono y no al nombre.
+			if (resolutorIconos_) {
+				const ImTextureID icono =
+				    resolutorIconos_->iconoPara(comp->getTipoComponente());
+				if (icono != ImTextureID_Invalid) {
+					ImGui::Image(icono, ImVec2(kTamanoIconoComponente,
+					                          kTamanoIconoComponente));
+					ImGui::SameLine();
+				}
+			}
 
 			SettingsScript* scriptSettings =
 			    dynamic_cast<SettingsScript*>(comp);

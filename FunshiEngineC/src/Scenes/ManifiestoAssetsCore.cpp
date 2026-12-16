@@ -21,7 +21,7 @@
 #include <fstream>
 #include <iostream>
 
-#include "Configuracion/EditorConfig.h"
+#include "Configuracion/RaizAssets.h"
 #include "Diagnosticos/RegistroDiagnosticos.h"
 #include <nlohmann/json.hpp>
 
@@ -165,23 +165,23 @@ bool ManifiestoAssetsCore::leerArchivo(
 }
 
 void ManifiestoAssetsCore::relativizarEntrada(EntradaAssets& entrada) {
-    entrada.malla = EditorConfig::relativizarRuta(entrada.malla);
+    entrada.malla = RaizAssets::relativizar(entrada.malla);
     for (std::string& textura : entrada.texturas)
-        textura = EditorConfig::relativizarRuta(textura);
+        textura = RaizAssets::relativizar(textura);
     for (std::string& script : entrada.scripts)
-        script = EditorConfig::relativizarRuta(script);
+        script = RaizAssets::relativizar(script);
     for (std::string* cara : carasCubemap(entrada))
-        *cara = EditorConfig::relativizarRuta(*cara);
+        *cara = RaizAssets::relativizar(*cara);
 }
 
 void ManifiestoAssetsCore::absolutizarEntrada(EntradaAssets& entrada) {
-    entrada.malla = EditorConfig::absolutizarRuta(entrada.malla);
+    entrada.malla = RaizAssets::absolutizar(entrada.malla);
     for (std::string& textura : entrada.texturas)
-        textura = EditorConfig::absolutizarRuta(textura);
+        textura = RaizAssets::absolutizar(textura);
     for (std::string& script : entrada.scripts)
-        script = EditorConfig::absolutizarRuta(script);
+        script = RaizAssets::absolutizar(script);
     for (std::string* cara : carasCubemap(entrada))
-        *cara = EditorConfig::absolutizarRuta(*cara);
+        *cara = RaizAssets::absolutizar(*cara);
 }
 
 std::string ManifiestoAssetsCore::resolverRuta(

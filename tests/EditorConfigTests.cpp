@@ -470,12 +470,13 @@ CHECK(cfgBajo.datos().apariencia.radioDifuminado ==
     }
 
     // 5. Nuevo sistema de guardado por proyecto:
-    // Cada proyecto genera su carpeta en MotorGrafico, con Memory (escena, config, imgui)
-    // y su hermano srcProyectName como raiz del explorador de archivos.
-    // La config general vive en la raiz de MotorGrafico (hermana de los proyectos).
+    // Cada proyecto genera su carpeta en FunshiEngine-DATA, con Memory (escena,
+    // config, imgui) y su hermano srcProyectName como raiz del explorador de
+    // archivos. La config general vive en la raiz de FunshiEngine-DATA
+    // (hermana de los proyectos).
     {
-        const std::string baseMotor = EditorConfig::directorioBaseMotorGrafico();
-        CHECK(!baseMotor.empty(), "directorioBaseMotorGrafico no vacio");
+        const std::string baseDatos = EditorConfig::directorioBaseDatos();
+        CHECK(!baseDatos.empty(), "directorioBaseDatos no vacio");
 
         const std::string proyNombre = "JuegoPrueba";
         const std::string proyDir  = EditorConfig::directorioProyecto(proyNombre);
@@ -484,12 +485,12 @@ CHECK(cfgBajo.datos().apariencia.radioDifuminado ==
         const std::string rootName = EditorConfig::nombreRaizSrc(proyNombre);
 
         CHECK(rootName == "srcJuegoPrueba",              "nombreRaizSrc correcto");
-        CHECK(proyDir == baseMotor + "/Proyects/" + proyNombre,   "directorioProyecto en Proyects/");
+        CHECK(proyDir == baseDatos + "/Proyects/" + proyNombre,   "directorioProyecto en Proyects/");
         CHECK(memDir  == proyDir + "/Memory",            "directorioMemory dentro del proyecto");
         CHECK(srcDir  == proyDir + "/srcJuegoPrueba",    "directorioSrc hermano de Memory");
 
         // Config general: en <base>/Configuraciones/Configuracion.json
-        CHECK(EditorConfig::rutaConfiguracionGeneral() == baseMotor + "/Configuraciones/Configuracion.json",
+        CHECK(EditorConfig::rutaConfiguracionGeneral() == baseDatos + "/Configuraciones/Configuracion.json",
               "rutaConfiguracionGeneral en Configuraciones/");
         // Config del proyecto: dentro de Memory del proyecto.
         CHECK(EditorConfig::rutaConfiguracionProyecto(proyNombre) ==
@@ -498,8 +499,8 @@ CHECK(cfgBajo.datos().apariencia.radioDifuminado ==
 
     // 5b. Rutas que el exportador copia a la distribucion del juego standalone.
     // El proyecto viaja COMPLETO con la disposicion del motor: el binario del
-    // juego resuelve MotorGrafico/ junto a si mismo, asi que escenas, Memory,
-    // Sonidos y src<nombre>/ tienen que quedar bajo Proyects/<nombre>/.
+    // juego resuelve FunshiEngine-DATA/ junto a si mismo, asi que escenas,
+    // Memory, Sonidos y src<nombre>/ tienen que quedar bajo Proyects/<nombre>/.
     {
         const std::string nombre = "JuegoExport";
         const std::string salida = EditorConfig::directorioExportacion("JuegoExportado");
@@ -513,7 +514,7 @@ CHECK(cfgBajo.datos().apariencia.radioDifuminado ==
         };
 
         CHECK(destinoDe(EditorConfig::directorioProyecto(nombre)) ==
-                  salida + "/MotorGrafico/Proyects/" + nombre,
+                  salida + "/FunshiEngine-DATA/Proyects/" + nombre,
               "el proyecto se copia completo bajo Proyects/ del juego");
         // El material clave del juego queda cubierto por esa copia: todos sus
         // origenes son subcarpetas del proyecto.
@@ -874,16 +875,19 @@ CHECK(cfgBajo.datos().apariencia.radioDifuminado ==
 
         CHECK(!raizDatos.empty(), "directorioBase no vacio");
         CHECK(!original.empty(), "directorioBaseOriginal no vacio");
-        // Termina en MotorGrafico: las dos son la MISMA raiz, solo cambia donde
-        // esta. Si esto se cumpliera, el resto de la comprobacion es coherente.
-        const std::string sufijo = "MotorGrafico";
+        // Termina en FunshiEngine-DATA: las dos son la MISMA raiz, solo cambia
+        // donde esta. Si esto se cumpliera, el resto de la comprobacion es
+        // coherente.
+        const std::string sufijo = "FunshiEngine-DATA";
         auto terminaEn = [&sufijo](const std::string& ruta) {
             return ruta.size() >= sufijo.size() &&
                    ruta.compare(ruta.size() - sufijo.size(), sufijo.size(),
                                 sufijo) == 0;
         };
-        CHECK(terminaEn(raizDatos), "directorioBase termina en MotorGrafico");
-        CHECK(terminaEn(original), "directorioBaseOriginal termina en MotorGrafico");
+        CHECK(terminaEn(raizDatos),
+              "directorioBase termina en FunshiEngine-DATA");
+        CHECK(terminaEn(original),
+              "directorioBaseOriginal termina en FunshiEngine-DATA");
 
         // Coherencia de datosEnRutaDeUsuario con las dos rutas: solo puede ser
         // true si resolvio a OTRO sitio, y ese otro no puede ser el de siempre.

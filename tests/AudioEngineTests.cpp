@@ -28,14 +28,20 @@
 //   - reproducir() de un clip desconocido devuelve -1 sin encolar nada.
 //   - reproducir() de un clip conocido devuelve un handle >= 0 y el motor
 //     drena la cola (esperarPilaVacia / pendientes()).
+//   - reproducir() de un clip registrado cuyo archivo ya no existe devuelve -1
+//     (contrato de la fachada: el nombre se resuelve a su archivo al reproducir).
 //   - detener()/detenerTodo()/setVolumenMaestro() encolan y se processan.
 //   - limpiarClips() vacia el catalogo.
 
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "../FunshiEngineC/src/Audio/AudioEngine.h"
+#include "TempPruebas.h"
 
 namespace {
 int total = 0;
@@ -58,11 +64,24 @@ bool contiene(const std::vector<std::string>& v, const std::string& s) {
 }
 
 void probarCicloComandos() {
+    // La fachada resuelve el nombre del clip a su archivo y solo encola si el
+    // archivo existe; el test crea clips reales (vacios) en una carpeta
+    // temporal unica para no depender de assets del proyecto.
+    TempPruebas::CarpetaPrueba carpeta("funshi_audio_engine_tests");
+    auto crearClip = [&carpeta](const std::string& nombre) {
+        const std::filesystem::path ruta = carpeta.ruta() / nombre;
+        std::ofstream(ruta, std::ios::binary) << "RIFF";
+        return ruta.string();
+    };
+    const std::string rutaClick = crearClip("click.wav");
+    const std::string rutaMusica = crearClip("musica.wav");
+    const std::string rutaSonido = crearClip("sonido.wav");
+
     AudioEngine motor;  // nullptr => NullAudioBackend
     // El ctor encola "Iniciar"; se drena antes de medir pendientes().
     motor.esperarPilaVacia();
-    motor.registrarClip("click", "/tmp/funshi_click.wav");
-    motor.registrarClip("musica", "/tmp/funshi_musica.wav");
+    motor.registrarClip("click", rutaClick);
+    motor.registrarClip("musica", rutaMusica);
 
     CHECK(motor.clipRegistrado("click"), "clip registrado visible");
     CHECK(motor.clipRegistrado("musica"), "clip registrado visible 2");
@@ -73,6 +92,15 @@ void probarCicloComandos() {
     CHECK(nombres.size() == 2, "nombresClips tiene los dos clips");
     CHECK(contiene(nombres, "click") && contiene(nombres, "musica"),
           "nombresClips contiene ambos nombres");
+
+    // Clip registrado cuyo archivo ya no existe: -1 y no se encola.
+    const std::string rutaPerdida = (carpeta.ruta() / "perdido.wav").string();
+    motor.registrarClip("perdido", rutaPerdida);
+    CHECK(motor.reproducir("perdido") == -1,
+          "un clip con archivo inexistente devuelve -1");
+    CHECK(motor.pendientes() == 0,
+          "el clip perdido no encola comandos");
+    motor.eliminarClip("perdido");
 
     // Clip desconocido: -1 y no se encola (no bloquea).
     CHECK(motor.reproducir("no_existo") == -1,
@@ -105,8 +133,13 @@ void probarCicloComandos() {
 }
 
 void probarBackendExplicito() {
+    TempPruebas::CarpetaPrueba carpeta("funshi_audio_engine_tests");
+    const std::filesystem::path ruta = carpeta.ruta() / "sonido.wav";
+    {
+        std::ofstream(ruta, std::ios::binary) << "RIFF";
+    }
     auto motor = std::make_unique<AudioEngine>();
-    motor->registrarClip("sonido", "/tmp/funshi_s.wav");
+    motor->registrarClip("sonido", ruta.string());
     const int h = motor->reproducir("sonido", 1.0f, false);
     CHECK(h >= 0, "backend por defecto reproduce y devuelve handle");
     motor->esperarPilaVacia();

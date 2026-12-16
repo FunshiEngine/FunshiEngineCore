@@ -27,7 +27,6 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "../Comandos/TransformComando.h"
-#include "../GUI/SceneGUI/SceneSelectedInterface.h"
 #include "../Objetos/Componentes/CameraComponent.h"
 #include "../Objetos/Componentes/Colliders/Collider.h"
 #include "../Objetos/Componentes/Colliders/CubeCollider.h"
@@ -54,9 +53,8 @@ static bool matrizNoFinita(glm::mat4 m) {
 }
 
 GizmoController::GizmoController(EditorController* controlador,
-                                 SceneRegistry* registro,
-                                 SceneSelectedInterface* seleccion) noexcept
-    : controlador_(controlador), registro_(registro), seleccion_(seleccion) {}
+                                 SceneRegistry* registro) noexcept
+    : controlador_(controlador), registro_(registro) {}
 
 GizmoController::~GizmoController() = default;
 
@@ -68,14 +66,8 @@ bool GizmoController::gizmoInUse() const noexcept {
     return listo_ && ImGuizmo::IsUsing();
 }
 
-void GizmoController::setGizmoOperation(int operation) {
-    if (operation == ImGuizmo::TRANSLATE ||
-        operation == ImGuizmo::ROTATE ||
-        operation == ImGuizmo::SCALE ||
-        operation == ImGuizmo::UNIVERSAL ||
-        operation == 0) {
-        operation_ = operation;
-    }
+void GizmoController::setGizmoOperation(OperacionGizmo operation) {
+    operation_ = operation;
 }
 
 void GizmoController::tomarFotoTransform(Transform* t,
@@ -133,10 +125,11 @@ void GizmoController::procesarSeleccion(ImGuiIO& io, CameraComponent* camara,
             GameObject* clicked =
                 pickObject(io.MousePos.x, io.MousePos.y, camara, objetos);
             if (clicked) {
-                if (seleccion_) seleccion_->setReturnableEntity(clicked);
-                if (operation_ == 0) operation_ = ImGuizmo::TRANSLATE;
+                if (controlador_) controlador_->selectObject(clicked);
+                if (operation_ == OperacionGizmo::Ninguna)
+                    operation_ = OperacionGizmo::Trasladar;
             } else {
-                if (seleccion_) seleccion_->setReturnableEntity(nullptr);
+                if (controlador_) controlador_->clearSelection();
             }
         }
     }
@@ -156,7 +149,7 @@ void GizmoController::dibujarYRastrear(ImGuiIO& io, CameraComponent* camara,
 
     listo_ = false;
     GameObject* selected =
-        seleccion_ ? seleccion_->getReturnableEntity() : nullptr;
+        controlador_ ? controlador_->getSelectedObject() : nullptr;
 
     // Gizmo generico: se edita el Transform que diga el GizmoTarget activo.
     // Default: el Transform del objeto seleccionado con el global de su padre
@@ -212,7 +205,7 @@ void GizmoController::dibujarYRastrear(ImGuiIO& io, CameraComponent* camara,
     // En 2D la rotacion se limita a Z (el eje perpendicular al plano XY): el
     // anillo completo giraria fuera del plano, que en una vista ortografica no
     // se puede leer. La traslacion y la escala no cambian.
-    int operacionBase = operation_;
+    int operacionBase = static_cast<int>(operation_);
     if (modo2D && operacionBase == ImGuizmo::ROTATE)
         operacionBase = ImGuizmo::ROTATE_Z;
     const int operacionEfectiva =

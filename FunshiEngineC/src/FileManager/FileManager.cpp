@@ -43,7 +43,6 @@
 #include "FileSystemWatcher.h"
 #include "../GestorDeArchivos/Carpeta.h"
 #include "../Herramientas/PathUtils.h"
-#include "../Herramientas/TreeGUI/TreeGUI.h"
 
 namespace {
 // Busca pre-orden la primera Carpeta cuya ruta completa coincida.
@@ -64,9 +63,15 @@ Carpeta* buscarPreOrden(ArbolEnlazado<File*>* arbol,
     }
     if (arbol->isInternal(current)) {
         Carpeta* encontrado = nullptr;
-        TreeIG::forEachChild((TNodo<File*>*)current, [&](Position<File*>* hijo) {
-            if (!encontrado) encontrado = buscarPreOrden(arbol, hijo, ruta);
-        });
+        // Recorrido directo de los hijos (sin TreeGUI, que es de GUI): el
+        // FileManager no depende de ImGui ni del explorador dibujado.
+        ListaDE<TNodo<File*>*>* hijos = ((TNodo<File*>*)current)->getChilds();
+        Position<TNodo<File*>*>* hijo = hijos->first();
+        while (hijo) {
+            if (!encontrado)
+                encontrado = buscarPreOrden(arbol, hijo->getElement(), ruta);
+            hijo = (hijo != hijos->last()) ? hijos->next(hijo) : nullptr;
+        }
         return encontrado;
     }
     return nullptr;
@@ -276,6 +281,31 @@ std::filesystem::file_time_type FileManager::mtimeDirectorio(const std::string& 
 bool FileManager::esDirectorio(const std::string& path) {
     std::error_code ec;
     return std::filesystem::is_directory(path, ec) && !ec;
+}
+
+std::string FileManager::nombreUnico(const std::string& carpetaDestino,
+                                     const std::string& nombre) {
+    if (nombre.empty()) return nombre;
+
+    std::error_code ec;
+    const std::filesystem::path carpeta(carpetaDestino);
+    std::filesystem::path candidato = carpeta / nombre;
+    if (!std::filesystem::exists(candidato, ec)) return nombre;
+
+    // El nombre va con su extension: "a.txt" -> "a (1).txt". La extension se
+    // separa del cuerpo para que el contador quede en el sitio que espera
+    // cualquier explorador de archivos.
+    const std::string extension = candidato.extension().string();
+    const std::string cuerpo = candidato.stem().string();
+    for (int i = 1; i < 10000; ++i) {
+        const std::string intento =
+            cuerpo + " (" + std::to_string(i) + ")" + extension;
+        candidato = carpeta / intento;
+        if (!std::filesystem::exists(candidato, ec)) return intento;
+    }
+    // Mil nombres libres no es un caso real: se devuelve el original y la
+    // copia fallara porque el destino ya existe.
+    return nombre;
 }
 
 std::string FileManager::plantillaScript(const std::string& clase, bool esJava) {

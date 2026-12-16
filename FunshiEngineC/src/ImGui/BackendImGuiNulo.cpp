@@ -41,6 +41,11 @@ bool MotorImGui::init(void* ventana, bool instalarCallbacks) {
     gRendererListo = false;
     gPlataformaLista = ImGui_ImplGlfw_InitForOther(
         static_cast<GLFWwindow*>(ventana), instalarCallbacks);
+    // Sin renderer no hay ImGui_ImplXXXX_NewFrame() que construya el atlas de
+    // fuentes. ImGui 1.92 lo exige en el primer NewFrame incluso cuando solo se
+    // calculan los widgets, asi que aqui se hornea una vez. Con renderer real
+    // lo hace el backend de la variante al subir la textura.
+    if (gPlataformaLista) ImGui::GetIO().Fonts->Build();
     return gPlataformaLista;
 }
 

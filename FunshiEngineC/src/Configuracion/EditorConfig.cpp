@@ -21,7 +21,7 @@
 #include "ConfigPersistence.h"
 #include "ProjectManager.h"
 #include "ProjectPaths.h"
-#include "../Herramientas/PathUtils.h"
+#include "RaizAssets.h"
 
 // ============================================================================
 // Configuracion del editor: fachada sobre la UNICA implementacion del esquema
@@ -155,73 +155,38 @@ std::string EditorConfig::directorioProyectoPorDefecto() {
 }
 
 // ============================================================================
-// Raiz de assets activa (src<nombre> del proyecto abierto) y conversion de
-// rutas para la serializacion portable (ver EditorConfig.h).
+// Raiz de assets activa: vive en RaizAssets (Core, sin preferencias). Estos
+// metodos quedan como fachada estable para el editor y los tests historicos.
 // ============================================================================
 
-namespace {
-
-// Raiz de assets del proyecto abierto en main; vacia cuando no hay proyecto
-// (tests, menú). Con raiz vacia las rutas se guardan/cargan tal cual.
-std::string& raizAssets() {
-    static std::string raiz;
-    return raiz;
-}
-
-// La regla de "esta ruta cae bajo este prefijo" vive en PathUtils (rutaBajo),
-// compartida por todos los que cotejan rutas: en Windows '/' y '\' equivalen
-// para el sistema de archivos y el motor mezcla los dos (ProjectPaths arma
-// con '/', el explorador trae '\' de std::filesystem). Cotejarlos en literal
-// hacia que mover/renombrar no reescribiera ninguna referencia.
-
-// Heuristica de ruta absoluta (legacy): empieza con separador (unix/windows)
-// o con letra de unidad ("C:"). Los almacenados relativos (nuevo formato)
-// nunca empiezan asi.
-bool esRutaAbsoluta(const std::string& ruta) {
-    if (ruta.empty()) return false;
-    if (ruta[0] == '/' || ruta[0] == '\\') return true;
-    return ruta.size() >= 2 &&
-           std::isalpha(static_cast<unsigned char>(ruta[0])) && ruta[1] == ':';
-}
-
-} // namespace
-
 void EditorConfig::fijarRaizAssets(const std::string& srcRoot) noexcept {
-    raizAssets() = srcRoot;
+    RaizAssets::fijar(srcRoot);
 }
 
 void EditorConfig::limpiarRaizAssets() noexcept {
-    raizAssets().clear();
+    RaizAssets::limpiar();
 }
 
 bool EditorConfig::hayRaizAssets() noexcept {
-    return !raizAssets().empty();
+    return RaizAssets::fijada();
 }
 
 const std::string& EditorConfig::raizAssetsFijada() noexcept {
-    return raizAssets();
+    return RaizAssets::ruta();
 }
 
 std::string EditorConfig::relativizarRuta(const std::string& rutaAbsoluta) {
-    const std::string& raiz = raizAssets();
-    if (raiz.empty() || !rutaBajo(rutaAbsoluta, raiz)) return rutaAbsoluta;
-    if (rutaAbsoluta.size() == raiz.size()) return std::string();
-    return rutaAbsoluta.substr(raiz.size() + 1);
+    return RaizAssets::relativizar(rutaAbsoluta);
 }
 
 std::string EditorConfig::absolutizarRuta(const std::string& rutaGuardada) {
-    const std::string& raiz = raizAssets();
-    if (raiz.empty() || rutaGuardada.empty() || esRutaAbsoluta(rutaGuardada))
-        return rutaGuardada;
-    return raiz + "/" + rutaGuardada;
+    return RaizAssets::absolutizar(rutaGuardada);
 }
 
 std::string EditorConfig::reemplazarPrefijoRuta(const std::string& ruta,
                                                 const std::string& anterior,
                                                 const std::string& reemplazo) {
-    if (anterior.empty() || anterior == reemplazo || !rutaBajo(ruta, anterior))
-        return std::string();
-    return reemplazo + ruta.substr(anterior.size());
+    return RaizAssets::reemplazarPrefijo(ruta, anterior, reemplazo);
 }
 
 // ============================================================================
@@ -252,6 +217,7 @@ void EditorConfig::cargarGeneral(const std::string& ruta) {
     datos_.sensibilidadMovimientoCamara = g.sensibilidadMovimientoCamara;
     datos_.volumenMaestro = g.volumenMaestro;
     datos_.apariencia = g.apariencia;
+    datos_.modsMotor = g.mods;
 }
 
 void EditorConfig::cargarProyecto(const std::string& nombreProyecto,
@@ -268,6 +234,7 @@ void EditorConfig::cargarProyecto(const std::string& nombreProyecto,
     // Se asigna entero (y no se fusiona) para que entrar a un proyecto sin
     // configuracion arranque en defaults en lugar de heredar los del anterior.
     datos_.estadoVentanas = p.estadoVentanas;
+    datos_.modsProyecto = p.mods;
 }
 
 // ============================================================================
@@ -294,6 +261,7 @@ void EditorConfig::guardarGeneral(const std::string& ruta) {
     g.sensibilidadMovimientoCamara = datos_.sensibilidadMovimientoCamara;
     g.volumenMaestro = datos_.volumenMaestro;
     g.apariencia = datos_.apariencia;
+    g.mods = datos_.modsMotor;
 
     ConfigPersistence::guardarGeneral(g, ruta);
 
@@ -312,6 +280,7 @@ void EditorConfig::guardarProyecto(const std::string& nombreProyecto,
     p.camaraActivaId = datos_.camaraActivaId;
     p.dimension = datos_.dimension;
     p.estadoVentanas = datos_.estadoVentanas;
+    p.mods = datos_.modsProyecto;
 
     ConfigPersistence::guardarProyecto(p, nombreProyecto, ruta);
 }
