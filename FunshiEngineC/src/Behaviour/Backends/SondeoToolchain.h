@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -42,7 +42,7 @@
 
 #include <string>
 
-#include "../../FileManager/Proceso.h"
+#include "../../FileManager/Procesos/Proceso.h"
 
 namespace SondeoToolchain {
 

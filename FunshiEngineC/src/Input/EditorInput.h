@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,6 +21,7 @@
 #include <functional>
 #include <string>
 
+#include "../Configuracion/AtajosTecladoEditor.h"
 #include "EstadoOrbita.h"
 #include "IEstadoInterfaz.h"
 
@@ -53,10 +54,11 @@ public:
     EditorInput(GameScene* escena, ApplicationStateMachine* maquina,
                 OrquestadorEstadoGUI* orquestador,
                 IEstadoInterfaz* estadoInterfaz = nullptr);
+    ~EditorInput();
 
     // Registra las callbacks de GLFW. OJO: se debe llamar ANTES de
-    // inicializar el backend de ImGui (InitForOther): el backend de ImGui
-    // guarda estas como "previas" y las encadena, manteniendo el orden actual.
+    // ImGui_ImplGlfw_InitForOpenGL(window, true): el backend de ImGui guarda
+    // estas como "previas" y las encadena, manteniendo el orden actual.
     void registrarCallbacks(GLFWwindow* window);
 
     // Movimiento continuo por frame (maquina de estado de teclas): combina las
@@ -76,15 +78,30 @@ public:
     // Se inyecta desde main (patron del EditorEventBus): EditorInput no
     // conoce proyectos ni configuracion.
     void setAccionGuardar(std::function<void()> accion);
+    // Consulta si el editor esta en el espacio Escena (evita que rueda/atajos
+    // del viewport actuen mientras el usuario trabaja en Animaciones/Sprites).
+    void setEnEspacioEscena(std::function<bool()> consulta) {
+        enEspacioEscena_ = std::move(consulta);
+    }
+
+    // Mapa configurable de teclas y atajos del editor (en vivo desde Opciones).
+    void setMapaAtajos(const MapaAtajosEditor& mapa) noexcept {
+        mapaAtajos_ = mapa;
+        limpiarMovimientoCamara();
+    }
+    const MapaAtajosEditor& getMapaAtajos() const noexcept { return mapaAtajos_; }
+
+    // Acciones de edicion que comparten los atajos y el menu Editar. Cada una
+    // avisa en la barra de estado que paso. No corren en modo Juego.
+    void deshacer();
+    void rehacer();
+    void eliminarSeleccion();
+    void seleccionarAnterior();
+    void seleccionarTodo();
 
     // Estado de la orbita para que la GUI dibuje la barra lateral del radio.
     // El input no dibuja: entrega los datos y la GUI los presenta.
     EstadoOrbita estadoOrbita() const;
-
-    // Dibuja la barra lateral con el radio de orbita mientras la orbita esta
-    // activa. main la invoca cada frame en modo editor; el dibujo se puede
-    // mover a la GUI mas adelante, pero el punto de entrada actual la usa.
-    void dibujarSidebarOrbita();
 
     static void teclado_callback(GLFWwindow* window, int key, int scancode,
                                  int action, int mods);
@@ -105,6 +122,9 @@ private:
     // edicion de la maquina.
     bool dentroDelEditor() const noexcept;
     bool modoJuegoActivo() const noexcept;
+    bool enEspacioEscena() const noexcept {
+        return !enEspacioEscena_ || enEspacioEscena_();
+    }
     void limpiarMovimientoCamara() noexcept;
 
     // Estado de la interfaz: si el teclado o el mouse pertenecen a un widget.
@@ -125,6 +145,8 @@ private:
     // Guardado en caliente (Ctrl+S): inyectado por main con la misma rutina
     // que el guardado al salir.
     std::function<void()> accionGuardar;
+    std::function<bool()> enEspacioEscena_;
+    MapaAtajosEditor mapaAtajos_;
 
     // Maquina de estado del movimiento: que teclas estan APRETADAS ahora
     // (onKey solo las setea con PRESS/RELEASE; aplicarMovimiento las combina).
@@ -136,7 +158,17 @@ private:
     bool teclaAbajo = false;      // Left Shift
 
     // Clic derecho sostenido desde cursor visible: captura temporal para mirar.
+    // Si se suelta sin arrastrar ni mover la camara con WASD, se interpreta
+    // como clic contextual sobre el viewport (para restaurar paneles, etc.).
     bool mouseDerechoParaNavegar = false;
+    bool clicDerechoEnViewport_ = false;
+    float arrastreDerechoAcumulado_ = 0.0f;
+    double clicDerechoX_ = 0.0;
+    double clicDerechoY_ = 0.0;
+    // Pan con boton izquierdo cuando el modo de viewport es ModoViewport::Pan.
+    bool panIzquierdoActivo_ = false;
+    float arrastreIzquierdoAcumulado_ = 0.0f;
+    bool panIzquierdoConShift_ = false;
     bool cursorOcultoPorC = false;
 
     // Orbita con clic derecho y cursor capturado por C, solo con GUI oculta.

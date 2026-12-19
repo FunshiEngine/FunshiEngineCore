@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +20,7 @@
 #define CONTENTFOLDERINTERFACE_H
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,8 @@ private:
     bool creandoCarpeta = false;
     bool creandoScript = false;
     bool creandoScriptJava = false;
+    bool creandoScriptRust = false;
+    bool creandoScriptKotlin = false;
     char nombreNuevo[256] = "";
     // Motivo por el que no se pudo crear el elemento, para mostrarlo sin cerrar
     // el modal. Se limpia al abrirlo.
@@ -72,10 +75,27 @@ private:
     bool abrirPopupTipoScript = false;
     int tipoScriptSeleccionado = 0; // 0 = C++, 1 = Java
 
+    // Modal para configurar aplicacion externa por defecto segun extension de script.
+    bool abrirPopupAppExtension_ = false;
+    std::string extensionConfigApp_;
+    char comandoAppExtension_[512] = "";
+
     // Cache del grid: el directorio se lee en disco SOLO cuando cambia
     // la ruta mostrada o su mtime; el dibujo del grid usa este cache en vez
     // de re-scanear cada frame. Las entradas vienen de FileManager.
     std::vector<FileManager::EntradaDirectorio> cacheEntradas;
+    // Tipo legible de cada entrada del cache (se calcula al leer el
+    // directorio: un .json se abre para saber que es).
+    std::vector<std::string> cacheTipos;
+
+    // Barra del panel: buscador, tamano de las tarjetas y la tarjeta elegida
+    // con un clic (ruta completa).
+    char filtro_[128] = "";
+    float tamanoTarjetas_ = 1.0f;
+    std::string seleccionado_;
+    // Clic derecho en el vacio del grid (ventana hija): el menu "agregar"
+    // vive en la ventana del panel y se abre en el cuadro siguiente.
+    bool abrirMenuAgregar_ = false;
 
     // Bandera de vida para el sistema de dock: SIEMPRE true. Garantiza que
     // la ventana exista en g.Windows cada frame para que ImGui pueda re-aplicar
@@ -91,8 +111,14 @@ private:
     // GUIManager): es donde se avisa del resultado de una importacion
     // (archivos pegados, error al copiar) sin abrir un modal.
     StatusBarInterface* statusBar_ = nullptr;
+    // Consulta inyectada por GUIManager: 0 = cerrado, 1 = abierto, 2 = activo.
+    std::function<int(const std::string&)> consultaArchivoAbierto_;
 
     std::string crearNuevoElemento();
+    // Ruta en migas, buscador y control de tamano arriba del grid.
+    void dibujarBarra(FileSelection* sel);
+    // Vuelve a una carpeta de la ruta (las migas).
+    void irACarpeta(FileSelection* sel, const std::string& ruta);
     void recorrer(const std::string& path);
 
     // Importa en `destino` los archivos que vienen de fuera del proyecto
@@ -124,6 +150,8 @@ public:
     void setEditorEventBus(EditorEventBus* bus) noexcept;
     // Barra de estado del editor para los avisos de importacion (opcional).
     void setStatusBar(StatusBarInterface* barra) noexcept;
+    // Consulta opcional para marcar archivos abiertos/activos en el editor.
+    void setConsultaArchivoAbierto(std::function<int(const std::string&)> consulta);
 
     virtual void initGUI() override;
     virtual void contentGUI() override;

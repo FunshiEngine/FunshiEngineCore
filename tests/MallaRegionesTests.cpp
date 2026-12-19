@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,7 +27,7 @@
 // La suite escribe un .obj con dos materiales en una carpeta temporal, lo carga
 // con el importador real (Assimp) y comprueba que las regiones salen bien.
 //
-// Patron de autoria (ver AGENTS.md): CHECK definido en este archivo, sin
+// Patron de autoria (ver Skills): CHECK definido en este archivo, sin
 // dependencias de GUI, y salida final "OK/FALLOS: N comprobaciones".
 
 #include <cstdio>
@@ -35,8 +35,8 @@
 #include <iostream>
 #include <string>
 
-#include "../FunshiEngineC/src/Assets/AssimpMeshLoader.h"
-#include "../FunshiEngineC/src/Assets/Mesh.h"
+#include "../FunshiEngineC/src/Assets/Mallas/AssimpMeshLoader.h"
+#include "../FunshiEngineC/src/Assets/Mallas/Mesh.h"
 #include "../tests/TempPruebas.h"
 
 int total = 0;

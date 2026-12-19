@@ -39,11 +39,17 @@ namespace Contrato {
 // Tipo de programa que el motor pide al backend. El backend decide como lo
 // construye (dialecto, herramientas de compilacion, formato binario).
 enum class ShaderKind {
-    Malla,    // mallas con material e iluminacion
-    Lineas,   // batch de lineas con ancho en pixeles
-    Sprites,  // quad texturizado (sprites y tilemaps)
-    Cielo,    // degradado de fondo a pantalla completa
-    Cubemap   // cubemap del cielo (skybox)
+    Malla,             // mallas con material e iluminacion
+    Lineas,            // batch de lineas con ancho en pixeles
+    Sprites,           // quad texturizado (sprites y tilemaps)
+    Cielo,             // degradado de fondo a pantalla completa
+    Cubemap,           // cubemap del cielo (skybox)
+    Terreno,           // terreno CDLOD con iluminacion de malla
+    TerrenoProfundidad,// terreno en el pase de sombras
+    Particulas,        // quads de particulas con tinte y textura
+    UI3D,              // canvas y widgets en el mundo
+    Profundidad,       // geometria en el mapa de sombras
+    ProfundidadCubo    // distancia al centro de una luz puntual
 };
 
 // Numero maximo de luces que el motor envia al shader. El backend tiene que
@@ -107,6 +113,7 @@ constexpr const char* kMaterialDiffuse = "uMaterialDiffuse";
 constexpr const char* kMaterialSpecular = "uMaterialSpecular";
 constexpr const char* kMaterialEmission = "uMaterialEmission";
 constexpr const char* kMaterialShininess = "uMaterialShininess";
+constexpr const char* kMaterialUvTransform = "uMaterialUvTransform";
 
 // Texturas del material. Los cuatro sampler ocupan la unidad de texture que
 // indique el motor (0 difusa, 1 especular, 2 emision, 3 normal).
@@ -138,6 +145,20 @@ constexpr const char* kTransicion = "uTransicion";
 
 // Cubemap del cielo.
 constexpr const char* kSkybox = "uSkybox";
+
+// Niebla por distancia (programa de malla).
+constexpr const char* kFogEnabled = "uFogEnabled";
+constexpr const char* kFogColor = "uFogColor";
+constexpr const char* kFogStart = "uFogStart";
+constexpr const char* kFogEnd = "uFogEnd";
+
+// Malla: skinning y pase de sombras/profundidad.
+constexpr const char* kModelView = "uModelView";
+constexpr const char* kUseSkinning = "uUseSkinning";
+constexpr const char* kBones = "uBones";
+constexpr const char* kModelLight = "uModelLight";
+constexpr const char* kPosLuz = "uPosLuz";
+constexpr const char* kAlcance = "uAlcance";
 
 } // namespace Uniforme
 
@@ -206,12 +227,23 @@ inline constexpr UniformeRequerido kMalla[] = {
     {Uniforme::kMaterialSpecular, TipoUniforme::Vec4, 1},
     {Uniforme::kMaterialEmission, TipoUniforme::Vec4, 1},
     {Uniforme::kMaterialShininess, TipoUniforme::Float, 1},
+    {Uniforme::kMaterialUvTransform, TipoUniforme::Mat4, 1},
     {Uniforme::kDiffuseTex, TipoUniforme::Sampler2D, 1},
     {Uniforme::kSpecularTex, TipoUniforme::Sampler2D, 1},
     {Uniforme::kEmissionTex, TipoUniforme::Sampler2D, 1},
     {Uniforme::kNormalTex, TipoUniforme::Sampler2D, 1},
     {Uniforme::kUseTexture, TipoUniforme::Int, 1},
     {Uniforme::kUseSpecularMap, TipoUniforme::Int, 1},
+    {Uniforme::kFogEnabled, TipoUniforme::Int, 1},
+    {Uniforme::kFogColor, TipoUniforme::Vec3, 1},
+    {Uniforme::kFogStart, TipoUniforme::Float, 1},
+    {Uniforme::kFogEnd, TipoUniforme::Float, 1},
+    {Uniforme::kModelView, TipoUniforme::Mat4, 1},
+    {Uniforme::kUseSkinning, TipoUniforme::Int, 1},
+    {Uniforme::kBones, TipoUniforme::Mat4, 128},
+    {Uniforme::kModelLight, TipoUniforme::Mat4, 1},
+    {Uniforme::kPosLuz, TipoUniforme::Vec3, 1},
+    {Uniforme::kAlcance, TipoUniforme::Float, 1},
     {Uniforme::kUseEmissionMap, TipoUniforme::Int, 1},
     {Uniforme::kUseNormalMap, TipoUniforme::Int, 1},
 };
@@ -267,6 +299,51 @@ inline constexpr UniformeRequerido kCubemap[] = {
     {Uniforme::kSkybox, TipoUniforme::SamplerCube, 1},
 };
 
+// Terreno CDLOD: comparte el modelo de iluminacion de las mallas y ademas
+// necesita la posicion de la camara para el cambio de nivel de detalle.
+inline constexpr UniformeRequerido kTerreno[] = {
+    {Uniforme::kModel, TipoUniforme::Mat4, 1},
+    {Uniforme::kView, TipoUniforme::Mat4, 1},
+    {Uniforme::kProjection, TipoUniforme::Mat4, 1},
+    {Uniforme::kCameraPosition, TipoUniforme::Vec3, 1},
+    {Uniforme::kLightCount, TipoUniforme::Int, 1},
+    {Uniforme::kDiffuseTex, TipoUniforme::Sampler2D, 1},
+    {Uniforme::kUseTexture, TipoUniforme::Int, 1},
+};
+
+// Pases de profundidad: solo transformaciones, sin material ni color.
+inline constexpr UniformeRequerido kProfundidad[] = {
+    {Uniforme::kModel, TipoUniforme::Mat4, 1},
+    {Uniforme::kView, TipoUniforme::Mat4, 1},
+    {Uniforme::kProjection, TipoUniforme::Mat4, 1},
+};
+
+inline constexpr UniformeRequerido kProfundidadCubo[] = {
+    {Uniforme::kModel, TipoUniforme::Mat4, 1},
+    {Uniforme::kView, TipoUniforme::Mat4, 1},
+    {Uniforme::kProjection, TipoUniforme::Mat4, 1},
+};
+
+// Particulas y canvas 3D: transformaciones de vista/proyeccion, recorte de uv,
+// tinte multiplicativo y sampler con su bandera de uso.
+inline constexpr UniformeRequerido kParticulas[] = {
+    {Uniforme::kView, TipoUniforme::Mat4, 1},
+    {Uniforme::kProjection, TipoUniforme::Mat4, 1},
+    {Uniforme::kUvRect, TipoUniforme::Vec4, 1},
+    {Uniforme::kTint, TipoUniforme::Vec4, 1},
+    {Uniforme::kTexture, TipoUniforme::Sampler2D, 1},
+    {Uniforme::kUseTexture, TipoUniforme::Int, 1},
+};
+
+inline constexpr UniformeRequerido kUI3D[] = {
+    {Uniforme::kModel, TipoUniforme::Mat4, 1},
+    {Uniforme::kView, TipoUniforme::Mat4, 1},
+    {Uniforme::kProjection, TipoUniforme::Mat4, 1},
+    {Uniforme::kTint, TipoUniforme::Vec4, 1},
+    {Uniforme::kTexture, TipoUniforme::Sampler2D, 1},
+    {Uniforme::kUseTexture, TipoUniforme::Int, 1},
+};
+
 } // namespace Detalle
 
 // Uniformes que el tipo de programa indicado tiene que exponer. Devuelve
@@ -293,6 +370,30 @@ inline const UniformeRequerido* uniformesDe(ShaderKind kind, int& cantidad) {
             cantidad = static_cast<int>(sizeof(Detalle::kCubemap) /
                                         sizeof(Detalle::kCubemap[0]));
             return Detalle::kCubemap;
+        case ShaderKind::Terreno:
+            cantidad = static_cast<int>(sizeof(Detalle::kTerreno) /
+                                        sizeof(Detalle::kTerreno[0]));
+            return Detalle::kTerreno;
+        case ShaderKind::TerrenoProfundidad:
+            cantidad = static_cast<int>(sizeof(Detalle::kProfundidad) /
+                                        sizeof(Detalle::kProfundidad[0]));
+            return Detalle::kProfundidad;
+        case ShaderKind::Particulas:
+            cantidad = static_cast<int>(sizeof(Detalle::kParticulas) /
+                                        sizeof(Detalle::kParticulas[0]));
+            return Detalle::kParticulas;
+        case ShaderKind::UI3D:
+            cantidad = static_cast<int>(sizeof(Detalle::kUI3D) /
+                                        sizeof(Detalle::kUI3D[0]));
+            return Detalle::kUI3D;
+        case ShaderKind::Profundidad:
+            cantidad = static_cast<int>(sizeof(Detalle::kProfundidad) /
+                                        sizeof(Detalle::kProfundidad[0]));
+            return Detalle::kProfundidad;
+        case ShaderKind::ProfundidadCubo:
+            cantidad = static_cast<int>(sizeof(Detalle::kProfundidadCubo) /
+                                        sizeof(Detalle::kProfundidadCubo[0]));
+            return Detalle::kProfundidadCubo;
     }
     cantidad = 0;
     return nullptr;
@@ -311,6 +412,18 @@ inline const char* nombreDe(ShaderKind kind) {
             return "cielo";
         case ShaderKind::Cubemap:
             return "cubemap";
+        case ShaderKind::Terreno:
+            return "terreno";
+        case ShaderKind::TerrenoProfundidad:
+            return "terreno_profundidad";
+        case ShaderKind::Particulas:
+            return "particulas";
+        case ShaderKind::UI3D:
+            return "ui3d";
+        case ShaderKind::Profundidad:
+            return "profundidad";
+        case ShaderKind::ProfundidadCubo:
+            return "profundidad_cubo";
     }
     return "desconocido";
 }

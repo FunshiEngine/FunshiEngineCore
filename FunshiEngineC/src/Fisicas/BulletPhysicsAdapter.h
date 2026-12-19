@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -36,6 +36,19 @@ private:
     btDefaultMotionState* groundMotionState;
     btRigidBody* groundRigidBody;
     std::unordered_set<RigidBody*> cuerpos_;
+    // Subconjunto de cuerpos_ actualmente insertados en dynamicsWorld: un
+    // RigidBody inactivo (o cuyo objeto esta desactivado) se saca del mundo
+    // para que ningun collider bloquee ni dispare contactos sin RigidBody activo.
+    std::unordered_set<RigidBody*> enMundo_;
+    void sincronizarCuerpoEnMundo(RigidBody* body);
+    void sincronizarTodosEnMundo();
+    void olvidarContactosDe(Collider* quitado);
+    // Paso fijo de la simulacion y tope de subpasos por frame.
+    static constexpr float kPasoFijo = 1.0f / 60.0f;
+    static constexpr int kMaxSubPasos = 8;
+    // RigidBody registrado y activo de un objeto de Bullet (userPointer), o
+    // nullptr (suelo, cuerpo inactivo o no registrado).
+    RigidBody* cuerpoRegistrado(const btCollisionObject* objeto) const;
     using ParColliders = std::pair<Collider*, Collider*>;
     std::set<ParColliders> contactosAnteriores_;
     std::vector<EventoContacto> eventosContacto_;

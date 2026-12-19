@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,16 +22,16 @@
 // completa de configuracion del proyecto (ConfigPersistence, ProjectPaths,
 // ProjectManager, nlohmann, etc.).
 #include "../FunshiEngineC/src/Configuracion/EditorConfig.h"
-#include "../FunshiEngineC/src/Configuracion/RaizAssets.h"
 
 std::string EditorConfig::relativizarRuta(const std::string& rutaAbsoluta) {
-    return RaizAssets::relativizar(rutaAbsoluta);
+    return rutaAbsoluta;
 }
 
 std::string EditorConfig::absolutizarRuta(const std::string& rutaGuardada) {
-    return RaizAssets::absolutizar(rutaGuardada);
+    return rutaGuardada;
 }
 
 const std::string& EditorConfig::raizAssetsFijada() noexcept {
-    return RaizAssets::ruta();
+    static const std::string vacio;
+    return vacio;
 }

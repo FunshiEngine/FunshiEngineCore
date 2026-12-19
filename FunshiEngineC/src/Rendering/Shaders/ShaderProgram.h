@@ -25,20 +25,22 @@
 #include <unordered_map>
 
 #include "../Backend/IRenderBackend.h"
+#include "../ContratoRender.h"
 
-// Programa de shaders RAII: lo pide al backend activo y libera el handle en
-// el destructor. La factory create() lanza ShaderCompileException /
-// ShaderLinkException / ShaderUnavailableException (se propagan desde el
-// backend) si el pipeline no esta disponible o el shader falla. Los setters de
-// uniforms cachean el localizador contra el backend (la busqueda es costosa y
-// los shaders optimizados no exponen los uniforms que no usan, que se ignoran
-// sin ruido).
+// Programa de shaders RAII: lo pide al backend y libera el handle en el
+// destructor. El motor pide el programa por tipo (Contrato::ShaderKind); el
+// fuente del shader vive en el backend, porque cada API tiene su dialecto.
+// El backend puede inyectarse (lo reparte el gestor de shaders) o tomarse del
+// activo. Los setters cachean el token del uniforme contra el backend: un
+// uniforme optimizado devuelve -1 y se ignora sin ruido.
 class ShaderProgram {
 private:
     Rendering::Backend::Handle program_ = Rendering::Backend::kInvalidHandle;
+    Rendering::Backend::IRenderBackend* backend_ = nullptr;
     mutable std::unordered_map<std::string, int> uniformLocations_;
 
     int findUniform(const char* name) const;
+    Rendering::Backend::IRenderBackend& backend() const;
 
     ShaderProgram() = default;
 
@@ -49,9 +51,12 @@ public:
     ShaderProgram(ShaderProgram&& other) noexcept;
     ShaderProgram& operator=(ShaderProgram&& other) noexcept;
 
-    // Pide al backend el programa del tipo indicado. El fuente del shader
-    // vive en el backend: cada API grafica tiene su propio dialecto.
+    // Pide al backend activo el programa del tipo indicado.
     static ShaderProgram create(Rendering::Contrato::ShaderKind kind);
+
+    // Pide el programa al backend indicado, sin depender del activo.
+    static ShaderProgram create(Rendering::Backend::IRenderBackend& backend,
+                                Rendering::Contrato::ShaderKind kind);
 
     Rendering::Backend::Handle getProgramId() const { return program_; }
     bool isValid() const {
@@ -59,9 +64,12 @@ public:
     }
 
     void use() const;
+    // Deja el pipeline sin programa: sobre el backend activo o el inyectado.
     static void unbind();
+    static void unbind(Rendering::Backend::IRenderBackend& backend);
 
     void setMat4(const char* name, const glm::mat4& value);
+    void setMat4Array(const char* name, const glm::mat4* values, int count);
     void setMat3(const char* name, const glm::mat3& value);
     void setVec3(const char* name, const glm::vec3& value);
     void setVec4(const char* name, const float* value);

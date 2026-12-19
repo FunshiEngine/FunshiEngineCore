@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,13 +19,14 @@
 #ifndef SCRIPTGAMEOBJECT_H
 #define SCRIPTGAMEOBJECT_H
 
+#include <cstdint>
+
 // Interfaz que ven los scripts sobre GameObject. Para que el .so/.dll de un
 // script NO tenga que enlazar contra el motor (ni depender de las cabeceras que
 // arrastran Bullet/Assimp), el motor inyecta una TABLA DE PUNTEROS A FUNCION:
 // IScriptBehaviour::conectarApi(). Los scripts la usan via `this->api->...`.
 
 class GameObject;
-class GestorMusica;
 
 namespace MotorScript {
 
@@ -40,7 +41,7 @@ namespace MotorScript {
 // La tabla de servicios tambien es APPEND-ONLY y comparte este numero: la
 // v8 anadio las funciones de musica, asi que los scripts compilados contra
 // el contrato viejo se recompilan con la cabecera nueva.
-constexpr int versionRuntimeScript = 13;
+constexpr int versionRuntimeScript = 31;
 struct ApiScriptGameObject {
     // --- v1 (original) ---
     const char* (*nombre)(const void* objeto);
@@ -97,6 +98,71 @@ struct ApiScriptGameObject {
     bool (*rotacionCongelada)(const void* objeto, int eje);
     bool (*fijarFreezeRotacion)(void* objeto, bool x, bool y, bool z);
 
+    // --- v6 (runtime v14): particulas, Animador2D/Sprite, activo y material ---
+    // EmisorParticulas: devuelve false si el objeto no tiene emisor.
+    bool (*emisorActivo)(const void* objeto);
+    bool (*emisorEstablecerActivo)(void* objeto, bool activo);
+    bool (*emisorFijarTasa)(void* objeto, int cantidadPorSegundo);
+    // Suelta N particulas inmediatas en la posicion global del objeto.
+    bool (*emisorEmitirRafaga)(void* objeto, int cantidad);
+    // Animador2D y SpriteRenderer: devuelve false si falta el componente.
+    bool (*animador2DFijarRango)(void* objeto, int primerFrame, int ultimoFrame,
+                                 float fps, bool bucle);
+    bool (*animador2DReproducir)(void* objeto, bool reproduciendo);
+    bool (*animador2DReiniciar)(void* objeto);
+    bool (*spriteFijarTinte)(void* objeto, float r, float g, float b, float a);
+    bool (*spriteFijarFlipX)(void* objeto, bool flip);
+    // Estado activo del objeto en la jerarquia (acompana a GameObject::state).
+    bool (*estaActivo)(const void* objeto);
+    void (*fijarActivo)(void* objeto, bool activo);
+    // Propiedades dinamicas de Material (parpadeo de dano, emision).
+    bool (*materialFijarDifuso)(void* objeto, float r, float g, float b);
+    bool (*materialFijarEmision)(void* objeto, float r, float g, float b);
+
+    // --- v7 (runtime v15): control de AnimadorTransform (keyframes 3D/2D) ---
+    bool (*animadorClip)(void* objeto, const char* rutaClip);
+    bool (*animadorReproducir)(void* objeto);
+    bool (*animadorPausar)(void* objeto);
+    bool (*animadorReiniciar)(void* objeto);
+
+    // --- v8 (runtime v16): control de AnimadorEsqueletico (skinning GPU) ---
+    bool (*esqueletoReproducirClip)(void* objeto, const char* nombreClip,
+                                    float duracionBlend, bool bucle);
+    bool (*esqueletoFijarVelocidad)(void* objeto, float velocidad);
+    bool (*esqueletoPausar)(void* objeto);
+    bool (*esqueletoReanudar)(void* objeto);
+
+    // --- v9 (runtime v17): control de CameraComponent (zoom/FOV) ---
+    bool (*camaraFijarFov)(void* objeto, float fovGrados);
+    float (*camaraObtenerFov)(const void* objeto);
+
+    // --- v10 (runtime v18): tintado por region en Materiales ---
+    bool (*materialRegionFijarDifuso)(void* objeto, const char* region,
+                                      float r, float g, float b);
+    bool (*materialRegionFijarEmision)(void* objeto, const char* region,
+                                       float r, float g, float b);
+
+    // --- v11 (runtime v20): consultas en espacio mundo sobre Terreno ---
+    // Altura de la superficie del terreno en (x, z) mundial; 0 si no tiene Terreno.
+    float (*terrenoObtenerAltura)(const void* objeto, float x, float z);
+    // Normal unitaria mundial en (x, z); false si el objeto no tiene Terreno/datos.
+    bool (*terrenoObtenerNormal)(const void* objeto, float x, float z,
+                                 float* outNx, float* outNy, float* outNz);
+    // true si (x, z) mundial cae sobre una celda marcada como hueco.
+    bool (*terrenoEsHueco)(const void* objeto, float x, float z);
+    // Indice de la capa dominante en (x, z) mundial (0..N-1), o -1 si no hay datos.
+    int (*terrenoObtenerCapaDominante)(const void* objeto, float x, float z);
+    // Cambia la textura del SpriteRenderer en runtime (ruta relativa a src/ o absoluta).
+    bool (*spriteFijarTextura)(void* objeto, const char* ruta);
+
+    // --- v12 (runtime v28): parametros de diagrama de estados de animacion ---
+    // Actuan sobre Animador2D, AnimadorTransform o AnimadorEsqueletico del objeto.
+    bool (*animSetBool)(void* objeto, const char* parametro, bool valor);
+    bool (*animSetInt)(void* objeto, const char* parametro, int valor);
+    bool (*animSetFloat)(void* objeto, const char* parametro, float valor);
+    bool (*animTrigger)(void* objeto, const char* parametro);
+    const char* (*animEstadoActual)(const void* objeto);
+
     // Version de la tabla (siempre al final).
     int version;
 };
@@ -116,6 +182,7 @@ class InputScripts;
 class EstadoInterfaces;
 class PhysicsEngine;
 class EditorController;
+class SistemaParticulas;
 
 namespace MotorScript {
 
@@ -126,6 +193,68 @@ namespace MotorScript {
 // objeto. Los scripts acceden via `this->servicios->...` (IScriptBehaviour
 // expone el puntero `servicios`).
 //
+// Lo que recibe un oyente de red (v21). Los punteros valen solo durante la
+// llamada; para guardar los datos hay que copiarlos.
+struct AvisoRedScript {
+    int aviso;          // 1..8, ver redSuscribir
+    int jugador;        // quien entro, se fue, pidio entrar o mando el mensaje
+    int motivo;         // por que se corto o fallo (ver MotivoRed)
+    const char* tipo;   // Recibir: tipo del mensaje
+    const void* datos;  // Recibir: bytes del mensaje
+    int tam;
+    int canal;          // Recibir: 0 no confiable, 1 confiable, 2 en orden
+    const char* texto;  // PedirEntrada: lo que mando el jugador al conectar;
+                        // EscenaListaEnTodos: la escena
+    bool aceptar;       // PedirEntrada: ponerlo en false lo deja afuera
+};
+
+// Lo que recibe un oyente de escena (v22). Los textos valen solo durante la
+// llamada.
+struct AvisoEscenaScript {
+    int aviso;           // 1 CargarEscena, 2 DescargarEscena
+    const char* escena;  // la que se abrio (1) o la que se deja (2)
+    const char* otra;    // la que se dejo (1, "" al entrar en Play) o a la que se va (2)
+};
+
+// Filtro de suscripcion al sistema global de eventos (v24). Los punteros de
+// texto pueden ser nulos o vacios cuando no aplican.
+struct FiltroEventoScriptC {
+    const char* nombreEvento;  // nombre del evento a suscribir (no nulo ni vacio)
+    void* objeto;              // filtro opcional por puntero de GameObject
+    const char* etiquetaA;     // filtro opcional por etiqueta de objeto participante
+    const char* etiquetaB;     // filtro opcional de par de etiquetas sin importar orden
+    const char* claveUnica;    // clave opcional para deduplicacion por instancia de script
+};
+
+// Carga util entregada a un oyente del sistema global de eventos (v24). Los
+// punteros de texto valen solo durante la llamada al callback.
+struct EventoScriptC {
+    const char* nombre;
+    int origen;           // 1 Motor, 2 Personalizado
+    const char* datos;    // payload UTF-8 (texto o JSON)
+    void* emisor;         // GameObject opcional que publico el evento
+    bool esColision;
+    int tipoContacto;     // 1 Inicio, 2 Persistencia, 3 Fin
+    void* objetoA;
+    void* objetoB;
+    void* colliderA;
+    void* colliderB;
+    int idObjetoA;
+    int idObjetoB;
+    const char* nombreA;
+    const char* nombreB;
+    const char* etiquetaA;
+    const char* etiquetaB;
+    float puntoX;
+    float puntoY;
+    float puntoZ;
+    float normalX;
+    float normalY;
+    float normalZ;
+    float impulso;
+    bool esSensor;
+};
+
 // Convencion APPEND-ONLY igual que ApiScriptGameObject, con campo `version`
 // final para guardas `if (servicios->version >= N)`.
 struct ScriptServices {
@@ -254,28 +383,316 @@ struct ScriptServices {
     // Volumen del bus de musica (todas las pistas juntas, de 0 a 1).
     void (*volumenMusica)(float volumen);
 
-    // --- v9: interfaz de juego NATIVA (HUD que dibuja el motor) ---
+    // --- v9: interfaz de juego NATIVA (Canvas que dibuja el motor) ---
     // Mismas reglas que las interfaces web: el handle (`interfaz`) es opaco
-    // (un puntero al UIComponent del objeto que la tiene) y toda funcion
-    // tolera un handle nulo (no hace nada). Se distingue de la interfaz web
-    // por el prefijo: son dos sistemas distintos que pueden convivir en la
-    // misma escena.
-    // Handle de la interfaz nativa del objeto `nombreObjeto`, o nullptr si no
-    // existe o no tiene UIComponent.
+    // (un puntero al objeto que tiene el Canvas) y toda funcion tolera un
+    // handle nulo (no hace nada). Un widget es un elemento del Canvas y su
+    // identificador es el nombre de ese objeto. Se distingue de la interfaz
+    // web por el prefijo: son dos sistemas distintos que pueden convivir en
+    // la misma escena.
+    // Handle del Canvas del objeto `nombreObjeto` (el suyo o el del Canvas que
+    // lo contiene), o nullptr si no existe o no esta en un Canvas.
     void* (*interfazNativaDeObjeto)(const char* nombreObjeto);
-    // Si la interfaz nativa esta activa (visible).
+    // Si el objeto del Canvas esta activo (visible).
     bool (*interfazNativaVisible)(const void* interfaz);
     void (*interfazNativaEstablecerVisible)(void* interfaz, bool visible);
-    // Cambia el texto de un widget (por su identificador). Devuelve false si
-    // no hay ningun widget con ese identificador.
+    // Cambia el texto de un elemento (el suyo o, en un boton, el de su hijo
+    // con texto). Devuelve false si no hay elemento con ese nombre o no tiene
+    // texto.
     bool (*interfazNativaEstablecerTexto)(void* interfaz, const char* idWidget,
                                            const char* texto);
-    // Muestra u oculta un widget. Devuelve false si no existe.
+    // Activa o desactiva el objeto del elemento. Devuelve false si no existe.
     bool (*interfazNativaEstablecerVisibleWidget)(void* interfaz,
                                                    const char* idWidget,
                                                    bool visible);
     // Si ese boton se pulso en el frame actual (flanco de pulsacion).
     bool (*interfazNativaBotonPulsado)(void* interfaz, const char* idWidget);
+
+    // --- v11 (runtime v14): botones de mouse, cursor FPS, HUD dinamico y camara ---
+    // Botones de mouse (codigos GLFW: 0 = izquierdo, 1 = derecho, 2 = central).
+    bool (*botonMouseSostiene)(int boton);
+    bool (*botonMousePresionado)(int boton);
+    bool (*botonMouseSoltado)(int boton);
+    // Bloqueo del cursor en modo juego (FPS/TPS): true captura el cursor para
+    // mirar 360 grados; false lo libera para menus con botones del Canvas.
+    void (*fijarCursorBloqueado)(bool bloqueado);
+    bool (*cursorBloqueado)();
+    // Tamano y posicion (los del RectTransformUI) y color de un elemento del
+    // Canvas (barras de vida, progreso).
+    bool (*interfazNativaEstablecerTamanoWidget)(void* interfaz,
+                                                 const char* idWidget, float w,
+                                                 float h);
+    bool (*interfazNativaEstablecerColorWidget)(void* interfaz,
+                                                const char* idWidget, float r,
+                                                float g, float b, float a);
+    bool (*interfazNativaEstablecerPosicionWidget)(void* interfaz,
+                                                   const char* idWidget,
+                                                   float x, float y);
+    // Cambia la camara activa de la escena al objeto con CameraComponent dado.
+    bool (*fijarCamaraActiva)(void* objetoCamara);
+
+    // --- v12 (runtime v17): audio espacial 3D y collider de caja no-uniforme ---
+    // Reproduce un sonido posicionado en (x, y, z) del mundo 3D.
+    int (*reproducirSonidoEn)(const char* ruta, float x, float y, float z,
+                              float volumen, bool bucle);
+    // Agrega un CubeCollider con semiejes no-uniformes (hx, hy, hz).
+    bool (*agregarColliderCaja)(void* objeto, float hx, float hy, float hz);
+
+    // --- v13 (runtime v18): hover y textura dinamica en el Canvas ---
+    bool (*interfazNativaBotonSobre)(const void* interfaz, const char* idWidget);
+    bool (*interfazNativaEstablecerTexturaWidget)(void* interfaz,
+                                                  const char* idWidget,
+                                                  const char* ruta);
+
+    // --- v14 (runtime v19): red multijugador UDP nativa (Host / Cliente) ---
+    bool (*redIniciarHost)(int puerto, int maxClientes);
+    bool (*redConectar)(const char* ip, int puerto);
+    void (*redCerrar)();
+    // 0 = desconectado, 1 = host, 2 = conectando, 3 = conectado
+    int (*redEstado)();
+    // 0 = host, 1..16 = cliente conectado, -1 = desconectado
+    int (*redMiPeerId)();
+    int (*redCantidadPeers)();
+    // peerDestino == -1: broadcast (en host) o al servidor (en cliente).
+    bool (*redEnviar)(int peerDestino, const void* datos, int tam, bool confiable);
+    // Devuelve los bytes leidos, o 0 si no hay mensajes pendientes. Si el
+    // buffer es nulo o mas chico que el mensaje devuelve el tamano necesario
+    // en negativo (-tam) y el mensaje queda en la cola para la proxima
+    // llamada; ya no se recorta.
+    int (*redRecibir)(int* outPeerId, void* buffer, int maxTam);
+
+    // --- v15 (runtime v20): consultas multiples, distancia y listado de HUD ---
+    // Llena `salida` (hasta maxCantidad) con todos los objetos con esa etiqueta
+    // o nombre; devuelve el total encontrado (aunque supere maxCantidad).
+    int (*objetosPorEtiqueta)(const char* etiqueta, void** salida, int maxCantidad);
+    int (*objetosPorNombre)(const char* nombre, void** salida, int maxCantidad);
+    // Distancia euclidea 3D entre las posiciones globales de dos objetos.
+    float (*distanciaEntreObjetos)(const void* a, const void* b);
+    // Nombres de los elementos de un Canvas separados por '\n' (valida hasta
+    // la siguiente llamada).
+    const char* (*interfazNativaListarWidgets)(const void* interfaz);
+
+    // --- v16 (runtime v21): motor de Input Actions para juegos ---
+    bool (*accionActiva)(const char* nombre);
+    bool (*accionPresionada)(const char* nombre);
+    bool (*accionSoltada)(const char* nombre);
+    float (*accionValor)(const char* nombre);
+    void (*accionEje2D)(const char* nombre, float* outX, float* outY);
+    // tipo: 0 = Digital, 1 = Eje1D, 2 = Eje2D
+    bool (*accionDefinir)(const char* nombre, int tipo);
+    bool (*accionAgregarBinding)(const char* nombre, const char* dispositivo,
+                                 const char* codigo, float escala,
+                                 int componente);
+    bool (*accionReemplazarBindings)(const char* nombre,
+                                     const char* dispositivo,
+                                     const char* codigo);
+    // Ultima tecla o boton pulsado en el frame actual ("" si ninguno).
+    const char* (*accionUltimaTeclaPresionada)();
+    // JSON del mapa de acciones actual (valido hasta la siguiente llamada).
+    const char* (*accionListarJson)();
+    // Persiste overrides del jugador en disco (rutaOpcional nula/vacia usa la
+    // ruta de perfil por defecto).
+    bool (*accionGuardarPerfil)(const char* rutaOpcional);
+    // Restablece los bindings a los valores por defecto del proyecto.
+    bool (*accionRestablecer)();
+
+    // --- v17 (runtime v22): componente unificado InterfazGrafica (Nativa/Web/Kotlin) ---
+    void* (*interfazGraficaDeObjeto)(const char* nombreObjeto);
+    bool (*interfazCapaActiva)(const void* interfazGrafica, const char* idCapa);
+    bool (*interfazCapaEstablecerActiva)(void* interfazGrafica,
+                                         const char* idCapa, bool activa);
+    bool (*interfazEstadoFijar)(void* interfazGrafica, const char* clave,
+                                const char* valorJson);
+    const char* (*interfazEstadoLeer)(const void* interfazGrafica,
+                                      const char* clave);
+    bool (*interfazCapaBotonPulsado)(const void* interfazGrafica,
+                                     const char* idCapa, const char* idWidget);
+
+    // --- v18 (runtime v23): escenas del proyecto ---
+    // Pide pasar a la escena con ese nombre (sin distinguir mayusculas) o id.
+    // El cambio se aplica al terminar el frame; false si no existe.
+    bool (*cargarEscena)(const char* nombre);
+    // Nombre de la escena abierta ("" sin escenas).
+    const char* (*escenaActual)();
+    int (*cantidadEscenas)();
+    // Nombre de la escena en esa posicion ("" fuera de rango).
+    const char* (*nombreEscena)(int indice);
+
+    // --- v19 (runtime v24): propiedades de la escena abierta ---
+    // Los colores van de 0 a 1 y se leen por canal (0 rojo, 1 verde, 2 azul).
+    // Sin escena abierta los lectores devuelven 0 (falso) y los demas no
+    // hacen nada. Los cambios hechos en Play se descartan al detener, igual
+    // que el resto de la escena. fijarGravedadGlobal tambien actualiza la
+    // gravedad guardada en las propiedades.
+    float (*luzAmbiente)(int canal);
+    void (*fijarLuzAmbiente)(float r, float g, float b);
+    bool (*nieblaActiva)();
+    void (*fijarNieblaActiva)(bool activa);
+    float (*colorNiebla)(int canal);
+    void (*fijarColorNiebla)(float r, float g, float b);
+    // Distancia a la camara donde empieza la niebla y donde ya tapa todo.
+    float (*nieblaInicio)();
+    float (*nieblaFin)();
+    void (*fijarDistanciaNiebla)(float inicio, float fin);
+
+    // --- v20 (runtime v25): tareas en segundo plano ---
+    // Cada tarea es del script que la pide y se cancela al detenerlo, al
+    // recargarlo o al cambiar de escena. `datos` se pasa a todas las
+    // funciones; `liberar` (opcional) se llama una sola vez, siempre, aunque
+    // la tarea se cancele, para soltar `datos`. Devuelven un id > 0, o 0 si
+    // no se pudo (y entonces ya llamaron a liberar).
+    // trabajo corre en un hilo del motor: ahi no se puede usar ningun otro
+    // servicio ni la api del objeto (no hacen nada y avisan una vez).
+    // alTerminar (opcional) corre despues en el hilo principal, antes del
+    // onUpdate del frame siguiente; no se llama si la tarea se cancelo.
+    int (*tareaEnSegundoPlano)(void (*trabajo)(void* datos),
+                               void (*alTerminar)(void* datos),
+                               void (*liberar)(void* datos), void* datos);
+    // Desde cualquier hilo: corre funcion en el hilo principal, antes del
+    // onUpdate del frame siguiente.
+    int (*tareaEnHiloPrincipal)(void (*funcion)(void* datos),
+                                void (*liberar)(void* datos), void* datos);
+    // Corre funcion en el hilo principal pasados esos segundos de juego (la
+    // pausa no cuenta). 0 = el frame siguiente.
+    int (*tareaDespues)(float segundos, void (*funcion)(void* datos),
+                        void (*liberar)(void* datos), void* datos);
+    // true si la tarea seguia pendiente. Un trabajo que ya corre termina (o
+    // corta antes si mira tareaCancelada) y su alTerminar no se llama.
+    bool (*tareaCancelar)(int id);
+    // Dentro de un trabajo: true si se cancelo su tarea.
+    bool (*tareaCancelada)();
+    bool (*esHiloPrincipal)();
+
+    // --- v21 (runtime v26): red para partidas ---
+    // Las funciones v14 siguen andando: redIniciarHost es iniciarServidor
+    // sin clave, redCerrar desconecta, redEstado da 0 desconectado,
+    // 1 servidor, 2 conectando y 3 conectado, y redEnviar/redRecibir mandan
+    // bytes sueltos entre jugadores que ya entraron.
+    // Abre la partida en ese puerto (0: uno libre). clave vacia o nula:
+    // entra cualquiera. idJuego != 0 deja afuera a otros juegos. ipEscucha
+    // vacia: todas las interfaces. jugadorLocal false: servidor dedicado, sin
+    // jugador 0.
+    bool (*redIniciarServidor)(int puerto, int maxJugadores, const char* clave,
+                               unsigned idJuego, const char* ipEscucha,
+                               bool jugadorLocal);
+    // direccion puede ser una IP o un nombre ("mi-servidor.com"); un nombre
+    // se busca sin trabar el juego. datosEntrada es un texto para el
+    // servidor (por ejemplo el nombre del jugador, hasta 256 bytes). El
+    // resultado llega por los avisos Conectarse o FallarConexion.
+    bool (*redConectarA)(const char* direccion, int puerto, const char* clave,
+                         const char* datosEntrada, unsigned idJuego);
+    // Solo el servidor. El jugador se entera con el motivo Expulsado.
+    bool (*redExpulsar)(int jugador);
+    // Ids de los jugadores en la partida (incluido el 0 del servidor y el
+    // propio). Llena hasta maxCantidad y devuelve el total.
+    int (*redJugadores)(int* salida, int maxCantidad);
+    // Ida y vuelta en milisegundos (-1 si no se sabe) y fraccion de paquetes
+    // perdidos (0..1). En el cliente, del servidor (jugador 0).
+    float (*redPing)(int jugador);
+    float (*redPerdida)(int jugador);
+    // Motivo de la ultima desconexion o falla (0 ninguno).
+    int (*redUltimoMotivo)();
+    // destino -1: a todos (servidor) o al servidor (cliente). tipo: hasta 32
+    // letras. canal 0 no confiable (hasta 1100 bytes), 1 confiable, 2 en
+    // orden (hasta 64 KB).
+    bool (*redEnviarMensaje)(int destino, const char* tipo, const void* datos,
+                             int tam, int canal);
+    // Mensajes que no tomo ningun oyente. Devuelve 1 si saco uno (outTam con
+    // su tamano), 0 si no hay, y -1 si buffer es chico: outTam dice cuanto
+    // hace falta y el mensaje queda para la proxima.
+    int (*redRecibirMensaje)(int* outJugador, char* outTipo, int maxTipo,
+                             int* outCanal, void* buffer, int maxTam, int* outTam);
+    // Llama a oyente en el hilo principal cada vez que pasa `aviso`:
+    // 1 ConectarJugador, 2 DesconectarJugador, 3 Conectarse, 4 FallarConexion,
+    // 5 PerderConexion, 6 PedirEntrada, 7 Recibir (tipo vacio o nulo: todos;
+    // si no, solo ese tipo), 8 EscenaListaEnTodos (v22). El oyente es del script que lo registra y se
+    // quita solo al detenerlo. liberar (opcional) se llama una sola vez al
+    // quitarlo. Devuelve un id > 0, o 0 si no se pudo (y ya llamo a liberar).
+    int (*redSuscribir)(int aviso, const char* tipo,
+                        void (*oyente)(void* datos, AvisoRedScript* aviso),
+                        void (*liberar)(void* datos), void* datos);
+    bool (*redDesuscribir)(int id);
+
+    // --- v22 (runtime v27): escenas y datos de la partida ---
+    // Como cargarEscena, por posicion en la lista de escenas del proyecto.
+    // Solo vale el primer pedido de cada frame: los demas devuelven false.
+    bool (*cargarEscenaIndice)(int indice);
+    // Vuelve a cargar la escena abierta desde el principio.
+    bool (*recargarEscena)();
+    // Id de la escena abierta ("" sin escenas) y su posicion (-1).
+    const char* (*escenaActualId)();
+    int (*escenaActualIndice)();
+    bool (*existeEscena)(const char* nombreOId);
+    // Llama a oyente en el hilo principal: 1 CargarEscena, cuando la escena
+    // nueva esta abierta y todos sus scripts pasaron por onStart (tambien al
+    // entrar en Play); 2 DescargarEscena, a los scripts de la escena que se
+    // deja, antes de su onStop. El oyente es del script que lo registra y se
+    // quita solo al detenerlo. Devuelve un id > 0, o 0 (y ya llamo a liberar).
+    int (*escenaSuscribir)(int aviso,
+                           void (*oyente)(void* datos, const AvisoEscenaScript* aviso),
+                           void (*liberar)(void* datos), void* datos);
+    bool (*escenaDesuscribir)(int id);
+    // Solo el servidor: pasa a esa escena junto con todos los jugadores. Los
+    // clientes cargan y avisan; cuando estan todos llega el aviso de red 8
+    // EscenaListaEnTodos. Mientras una escena carga, los mensajes de red
+    // esperan a los scripts nuevos. false si no es servidor, si la escena no
+    // existe o si el cambio anterior no termino.
+    bool (*redCambiarEscenaParaTodos)(const char* nombre);
+    // Datos de la partida: sobreviven a los cambios de escena y a las
+    // recargas de scripts, y se borran al detener el juego. Clave de 1 a 256
+    // letras. Los textos devueltos valen hasta la proxima llamada a partida*.
+    bool (*partidaFijarNumero)(const char* clave, double valor);
+    bool (*partidaFijarTexto)(const char* clave, const char* valor);
+    bool (*partidaFijarLogico)(const char* clave, bool valor);
+    // false si valorJson no es JSON valido.
+    bool (*partidaFijarJson)(const char* clave, const char* valorJson);
+    // 0 no existe, 1 numero, 2 texto, 3 logico, 4 JSON (lista u objeto).
+    int (*partidaTipo)(const char* clave);
+    // Sin la clave, o de otro tipo: porDefecto (texto: nullptr).
+    double (*partidaNumero)(const char* clave, double porDefecto);
+    const char* (*partidaTexto)(const char* clave);
+    bool (*partidaLogico)(const char* clave, bool porDefecto);
+    // Cualquier valor como JSON; nullptr sin la clave.
+    const char* (*partidaJson)(const char* clave);
+    bool (*partidaBorrar)(const char* clave);
+    void (*partidaLimpiar)();
+    // Claves en orden alfabetico (nullptr fuera de rango).
+    int (*partidaCantidad)();
+    const char* (*partidaClave)(int indice);
+    // Todo a un archivo JSON (ruta relativa a la carpeta de trabajo del
+    // juego) y de vuelta; cargar reemplaza todo y, si falla, no cambia nada.
+    bool (*partidaGuardar)(const char* ruta);
+    bool (*partidaCargar)(const char* ruta);
+
+    // --- v23 (runtime v29): transferir y mantener objetos entre escenas ---
+    // Marca la instancia (y su subarbol de hijos) para llevarla a la escena
+    // destino en el proximo cambio de escena (transferencia puntual).
+    bool (*llevarObjetoAEscena)(void* objeto);
+    // Marca o desmarca la instancia como persistente entre escenas: sobrevive
+    // a todos los cambios de escena hasta desmarcarla, destruirla o salir de Play.
+    bool (*mantenerObjetoEntreEscenas)(void* objeto, bool mantener);
+    bool (*esObjetoPersistente)(const void* objeto);
+
+    // --- v24 (runtime v30): sistema global de eventos y colisiones ---
+    std::int64_t (*eventoSuscribir)(
+        const FiltroEventoScriptC* filtro,
+        void (*oyente)(void* datos, const EventoScriptC* evento),
+        void (*liberar)(void* datos), void* datos);
+    bool (*eventoDesuscribir)(std::int64_t id);
+    bool (*eventoPublicar)(const char* nombre, const char* datos, void* emisor);
+    bool (*eventoEsDelMotor)(const char* nombre);
+    int (*eventoCantidadSuscriptores)(const char* nombre);
+    // true si el handle corresponde a un GameObject vivo en la escena actual.
+    bool (*objetoValido)(const void* objeto);
+
+    // --- v25 (runtime v31): boton mantenido en UI nativa y capas ---
+    // true mientras algun puntero (raton o dedo tactil) mantiene pulsado el
+    // boton del Canvas o de la capa nativa/Kotlin de InterfazGrafica.
+    bool (*interfazNativaBotonSostiene)(const void* interfaz, const char* idWidget);
+    bool (*interfazCapaBotonSostiene)(const void* interfazGrafica,
+                                      const char* idCapa, const char* idWidget);
+    bool (*interfazCapaBotonSobre)(const void* interfazGrafica,
+                                   const char* idCapa, const char* idWidget);
 
     // Version de la tabla (siempre al final).
     int version;
@@ -289,12 +706,33 @@ const ScriptServices* tablaServicios();
 // desconectar; al desconectar tambien se detienen los handles de audio creados
 // por scripts y se descartan las peticiones de objetos sin aplicar.
 // ScriptGameObject no depende de las cabeceras de Audio/Scenes/Input.
-void inyectarServiciosScript(AudioEngine* audio, SceneRegistry* escena,
-                             InputScripts* input,
-                             PhysicsEngine* fisica = nullptr,
-                             EditorController* editor = nullptr,
-                             EstadoInterfaces* interfaces = nullptr,
-                             GestorMusica* musica = nullptr);
+void inyectarServiciosScript(
+    AudioEngine* audio, SceneRegistry* escena, InputScripts* input,
+    PhysicsEngine* fisica = nullptr, EditorController* editor = nullptr,
+    EstadoInterfaces* interfaces = nullptr,
+    SistemaParticulas* particulas = nullptr,
+    bool (*fijarCamara)(void* contexto, GameObject* camara) = nullptr,
+    void* contextoCamara = nullptr);
+
+// Escenas que ve un juego en marcha. GameScene las cablea al entrar en Play y
+// las desconecta (nullptr) al salir. Los textos devueltos valen hasta el
+// siguiente cambio de escena.
+struct ServiciosEscenasScript {
+    void* contexto = nullptr;
+    bool (*solicitar)(void* contexto, const char* nombre) = nullptr;
+    const char* (*actual)(void* contexto) = nullptr;
+    int (*cantidad)(void* contexto) = nullptr;
+    const char* (*nombre)(void* contexto, int indice) = nullptr;
+    bool (*solicitarIndice)(void* contexto, int indice) = nullptr;
+    bool (*recargar)(void* contexto) = nullptr;
+    const char* (*actualId)(void* contexto) = nullptr;
+    int (*actualIndice)(void* contexto) = nullptr;
+    bool (*existe)(void* contexto, const char* nombre) = nullptr;
+    bool (*llevarObjeto)(void* contexto, void* objeto) = nullptr;
+    bool (*mantenerObjeto)(void* contexto, void* objeto, bool mantener) = nullptr;
+    bool (*esPersistente)(void* contexto, const void* objeto) = nullptr;
+};
+void inyectarEscenasScript(const ServiciosEscenasScript* servicios);
 
 // Aplica las peticiones de crear/clonar/destruir/agregar acumuladas por los
 // scripts durante el frame. La llama GameScene al terminar de actualizar los

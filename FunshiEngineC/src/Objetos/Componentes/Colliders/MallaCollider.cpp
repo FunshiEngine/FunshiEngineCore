@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,9 +23,9 @@
 
 #include "TiposShapeBullet.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/Model.h"
-#include "../../../Rendering/LineBuilder.h"
-#include "../../../Rendering/LineRenderer.h"
+#include "../Render/Model.h"
+#include "../../../Rendering/Lineas/LineBuilder.h"
+#include "../../../Rendering/Lineas/LineRenderer.h"
 
 namespace {
 // Ancho del wireframe del collider en pixeles (2 px: se ve al-redondeado sin
@@ -53,12 +53,13 @@ std::unique_ptr<btCollisionShape> MallaCollider::createCollisionShape() {
     return hull;
 }
 
-void MallaCollider::dibujarCollider() {
+void MallaCollider::dibujarCollider(const float color[4]) {
     Transform globalT = getGlobalTransform();
     float modelArr[16];
     buildMatrixFromTransform(&globalT, modelArr);
 
-    const float verde[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    static constexpr float kVerde[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    const float* trazo = color ? color : kVerde;
 
     LineBuilder builder;
 
@@ -80,12 +81,12 @@ void MallaCollider::dibujarCollider() {
         }
         builder.agregarPolilinea(anillo.data(),
                                  static_cast<std::size_t>(numPoints), true,
-                                 verde);
+                                 trazo);
     } else {
         // Respaldo grafico: caja envolvente rapida al radio.
         const float origen[3] = {0.0f, 0.0f, 0.0f};
         const float semilado[3] = {getRadio(), getRadio(), getRadio()};
-        builder.agregarCaja(origen, semilado, verde);
+        builder.agregarCaja(origen, semilado, trazo);
     }
 
     lineRenderer().dibujar(builder, obtenerWireBatch(), modelArr, kAnchoWire);

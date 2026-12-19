@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,7 +22,8 @@
 //    cota, una reserva enorme aborta el motor),
 //  - el round-trip de los componentes que guardan texto leido del archivo
 //    (script, fuente de audio y lista de pistas de musica),
-//  - la lectura de un archivo corrupto: se corta con un error, sin abortar.
+//  - la lectura de un archivo corrupto: se corta con un error, sin abortar,
+//  - Transform y Color, que se leen y escriben con FunshiEngineSceneSerialization.
 //
 // Sin pila grafica: se ejercita el formato en disco directamente.
 
@@ -36,9 +37,11 @@
 
 #include "TempPruebas.h"
 #include "../FunshiEngineC/src/Herramientas/LimitesSerializacion.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/AudioSource.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/Musica.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/Script.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Audio/AudioSource.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Audio/Musica.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Escena/Transform.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/Color.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Scripting/Script.h"
 
 namespace fs = std::filesystem;
 
@@ -220,7 +223,7 @@ static void testAudioSourceSerializacion() {
     // Round-trip.
     {
         AudioSource original;
-        original.setClip("disparo");
+        original.setRutaClip("disparo.wav");
         original.setVolume(0.5f);
         original.setLoop(true);
         {
@@ -232,14 +235,14 @@ static void testAudioSourceSerializacion() {
             std::ifstream in(ruta, std::ios::binary);
             leido.loadComponent(&in);
         }
-        CHECK(leido.getClip() == "disparo",
-              "el round-trip conserva el nombre del clip");
+        CHECK(leido.getRutaClip() == "disparo.wav",
+              "el round-trip conserva la ruta del clip");
         CHECK(std::fabs(leido.getVolume() - 0.5f) < 1e-5f,
               "el round-trip conserva el volumen");
         CHECK(leido.isLoop(), "el round-trip conserva el loop");
     }
 
-    // Archivo corrupto: la longitud del nombre del clip es absurda.
+    // Archivo corrupto: la longitud de la ruta del clip es absurda.
     {
         std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
         const size_t len = static_cast<size_t>(0xFFFFFFFFFFFFFFF0ull);
@@ -249,7 +252,7 @@ static void testAudioSourceSerializacion() {
         AudioSource leido;
         std::ifstream in(ruta, std::ios::binary);
         leido.loadComponent(&in);
-        CHECK(leido.getClip().empty(),
+        CHECK(leido.getRutaClip().empty(),
               "una longitud de clip invalida deja el componente sin clip");
         CHECK(!in.good(), "el stream queda marcado como fallido");
     }
@@ -327,11 +330,187 @@ static void testMusicaSerializacion() {
     }
 }
 
+// --- Transform y Color (FunshiEngineSceneSerialization) ---------------------
+
+static bool iguales(const float* a, const float* b, int n) {
+    for (int i = 0; i < n; ++i)
+        if (std::fabs(a[i] - b[i]) > 1e-6f) return false;
+    return true;
+}
+
+static void testTransformSerializacion() {
+    std::cout << "-- componente Transform: round-trip, formato viejo y bloque "
+                 "truncado"
+              << std::endl;
+
+    TempPruebas::CarpetaPrueba carpeta("funshi_transform_serializacion");
+    const fs::path ruta = carpeta.ruta() / "transform.bin";
+    const float pos[3] = {1.5f, -2.f, 3.25f};
+    const float esc[3] = {2.f, 2.f, 0.5f};
+    const float rot[4] = {90.f, 0.f, 1.f, 0.f};
+
+    // Round-trip con el formato actual (marca TRF2 y childsFreeze).
+    {
+        Transform original;
+        original.setTranslatef(pos[0], pos[1], pos[2]);
+        original.setScalef(esc[0], esc[1], esc[2]);
+        original.setRotatef(rot[0], rot[1], rot[2], rot[3]);
+        original.childsFreeze = true;
+        {
+            std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
+            original.saveComponent(&out);
+            out.write("Z", 1);  // lo que sigue en el .db no se debe consumir
+        }
+        CHECK(fs::file_size(ruta) == 4 + 10 * sizeof(float) + 1 + 1,
+              "el bloque ocupa marca + 10 floats + childsFreeze");
+        Transform leido;
+        std::ifstream in(ruta, std::ios::binary);
+        leido.loadComponent(&in);
+        CHECK(iguales(leido.getTranslatef(), pos, 3), "el round-trip conserva la posicion");
+        CHECK(iguales(leido.getScalef(), esc, 3), "el round-trip conserva la escala");
+        CHECK(iguales(leido.getRotatef(), rot, 4), "el round-trip conserva la rotacion");
+        CHECK(leido.childsFreeze, "el round-trip conserva childsFreeze");
+        char siguiente = 0;
+        in.read(&siguiente, 1);
+        CHECK(in.good() && siguiente == 'Z',
+              "el cursor queda justo despues del bloque");
+    }
+
+    // Formato viejo: solo los 10 floats, sin marca.
+    {
+        {
+            std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(pos), sizeof(pos));
+            out.write(reinterpret_cast<const char*>(esc), sizeof(esc));
+            out.write(reinterpret_cast<const char*>(rot), sizeof(rot));
+            out.write("Z", 1);
+        }
+        Transform leido;
+        leido.childsFreeze = true;
+        std::ifstream in(ruta, std::ios::binary);
+        leido.loadComponent(&in);
+        CHECK(iguales(leido.getTranslatef(), pos, 3), "el formato viejo conserva la posicion");
+        CHECK(iguales(leido.getRotatef(), rot, 4), "el formato viejo conserva la rotacion");
+        CHECK(!leido.childsFreeze, "el formato viejo deja childsFreeze por defecto");
+        char siguiente = 0;
+        in.read(&siguiente, 1);
+        CHECK(in.good() && siguiente == 'Z',
+              "con el formato viejo el cursor queda justo despues del bloque");
+    }
+
+    // Bloque truncado: el stream queda en fallo y el componente no cambia.
+    {
+        {
+            std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(pos), sizeof(pos));
+        }
+        Transform leido;
+        leido.setTranslatef(7.f, 7.f, 7.f);
+        std::ifstream in(ruta, std::ios::binary);
+        leido.loadComponent(&in);
+        CHECK(!in.good(), "un bloque truncado deja el stream en fallo");
+    }
+}
+
+static void testColorSerializacion() {
+    std::cout << "-- componente Color: round-trip y bloque truncado" << std::endl;
+
+    TempPruebas::CarpetaPrueba carpeta("funshi_color_serializacion");
+    const fs::path ruta = carpeta.ruta() / "color.bin";
+
+    {
+        Color original;
+        original.setColor(0.25f, 0.5f, 0.75f);
+        {
+            std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
+            original.saveComponent(&out);
+            out.write("Z", 1);
+        }
+        CHECK(fs::file_size(ruta) == 3 * sizeof(std::uint32_t) + 3 * sizeof(float) + 1,
+              "el bloque versionado ocupa cabecera CLR1 + 3 floats");
+        Color leido;
+        std::ifstream in(ruta, std::ios::binary);
+        leido.loadComponent(&in);
+        const float esperado[4] = {0.25f, 0.5f, 0.75f, 1.f};
+        CHECK(iguales(leido.getColor(), esperado, 4), "el round-trip conserva el color");
+        char siguiente = 0;
+        in.read(&siguiente, 1);
+        CHECK(in.good() && siguiente == 'Z', "el cursor queda justo despues del bloque");
+    }
+
+    // Formato legacy: 3 floats sin cabecera CLR1.
+    {
+        const float rgb[3] = {0.1f, 0.4f, 0.8f};
+        {
+            std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(rgb), sizeof(rgb));
+            out.write("Z", 1);
+        }
+        Color leido;
+        std::ifstream in(ruta, std::ios::binary);
+        leido.loadComponent(&in);
+        const float esperado[4] = {0.1f, 0.4f, 0.8f, 1.f};
+        CHECK(iguales(leido.getColor(), esperado, 4),
+              "Color legacy de 12 bytes se lee sin perdida");
+        char siguiente = 0;
+        in.read(&siguiente, 1);
+        CHECK(in.good() && siguiente == 'Z',
+              "Color legacy deja el cursor justo despues del bloque");
+    }
+
+    {
+        {
+            std::ofstream out(ruta, std::ios::binary | std::ios::trunc);
+            const float r = 0.9f;
+            out.write(reinterpret_cast<const char*>(&r), sizeof(r));
+        }
+        Color leido;
+        leido.setColor(0.1f, 0.2f, 0.3f);
+        std::ifstream in(ruta, std::ios::binary);
+        leido.loadComponent(&in);
+        const float esperado[4] = {0.1f, 0.2f, 0.3f, 1.f};
+        CHECK(iguales(leido.getColor(), esperado, 4),
+              "un bloque truncado no cambia el color");
+        CHECK(!in.good(), "un bloque truncado deja el stream en fallo");
+    }
+    // AudioSource legacy v1 sin campo espacial seguido del trailer TAG1:
+    // no debe consumir el primer byte del trailer.
+    {
+        const fs::path rutaAudioLegacy = carpeta.ruta() / "audio_legacy_tag.bin";
+        {
+            std::ofstream out(rutaAudioLegacy, std::ios::binary | std::ios::trunc);
+            const std::string clip = "Audio/fx.wav";
+            const std::size_t len = clip.size();
+            const float vol = 0.75f;
+            const bool lp = true;
+            const bool au = false;
+            out.write(reinterpret_cast<const char*>(&len), sizeof(len));
+            out.write(clip.data(), static_cast<std::streamsize>(len));
+            out.write(reinterpret_cast<const char*>(&vol), sizeof(vol));
+            out.write(reinterpret_cast<const char*>(&lp), sizeof(lp));
+            out.write(reinterpret_cast<const char*>(&au), sizeof(au));
+            const std::uint32_t tagMagic = 0x31474154u; // TAG1
+            out.write(reinterpret_cast<const char*>(&tagMagic), sizeof(tagMagic));
+        }
+        AudioSource leido;
+        std::ifstream in(rutaAudioLegacy, std::ios::binary);
+        leido.loadComponent(&in);
+        CHECK(leido.getRutaClip() == "Audio/fx.wav" && !leido.isEspacial(),
+              "AudioSource legacy conserva clip y espacial=false ante trailer TAG1");
+        std::uint32_t magicSiguiente = 0u;
+        in.read(reinterpret_cast<char*>(&magicSiguiente), sizeof(magicSiguiente));
+        CHECK(in.good() && magicSiguiente == 0x31474154u,
+              "AudioSource legacy no consume el primer byte de TAG1");
+    }
+}
+
 int main() {
     testLimitesDeLongitud();
     testScriptSerializacion();
     testAudioSourceSerializacion();
     testMusicaSerializacion();
+    testTransformSerializacion();
+    testColorSerializacion();
 
     std::cout << "SerializacionTests: " << total << " verificaciones, " << fallos
               << " fallos" << std::endl;

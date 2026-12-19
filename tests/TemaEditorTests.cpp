@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,6 +33,7 @@
 #include <iostream>
 
 #include "../FunshiEngineC/src/Configuracion/Apariencia.h"
+#include "../FunshiEngineC/src/GUI/Tema/EscalaInterfaz.h"
 #include "../FunshiEngineC/src/GUI/Tema/TemaEditor.h"
 
 namespace {
@@ -243,6 +244,61 @@ int main() {
               "el fondo del campo conserva la transparencia de fabrica");
         CHECK(azulesSobrevivientes(fabricaOscura) == 0,
               "el acento transparente tampoco deja restos azules de fabrica");
+    }
+
+    // Colores por rol: cambian con el tema (contraste) y en B/N quedan grises.
+    {
+        Apariencia oscura;
+        Apariencia clara;
+        clara.temaClaro = true;
+        const ImVec4 errorOscuro = TemaEditor::color(TemaEditor::RolColor::Error, oscura);
+        const ImVec4 errorClaro = TemaEditor::color(TemaEditor::RolColor::Error, clara);
+        CHECK(errorOscuro.x > errorOscuro.y && errorClaro.x > errorClaro.y,
+              "el error es rojizo en los dos temas");
+        CHECK(AparienciaUtil::luminancia(errorClaro.x, errorClaro.y, errorClaro.z) <
+                  AparienciaUtil::luminancia(errorOscuro.x, errorOscuro.y, errorOscuro.z),
+              "sobre el tema claro el error es mas oscuro (contraste)");
+        Apariencia bn;
+        bn.blancoYNegro = true;
+        const ImVec4 exito = TemaEditor::color(TemaEditor::RolColor::Exito, bn);
+        CHECK(exito.x == exito.y && exito.y == exito.z, "en blanco y negro el color es gris");
+        TemaEditor::aplicarEstilo(clara);
+        const ImVec4 vigente = TemaEditor::color(TemaEditor::RolColor::Aviso);
+        const ImVec4 esperado = TemaEditor::color(TemaEditor::RolColor::Aviso, clara);
+        CHECK(vigente.x == esperado.x && vigente.y == esperado.y,
+              "sin perfil explicito se usa el ultimo aplicado");
+    }
+
+    // Escala de la interfaz: el estilo se arma desde cero en cada aplicacion,
+    // asi la escala no se acumula; la preferencia 0 sigue al monitor y el
+    // valor vigente queda acotado.
+    {
+        EscalaInterfaz::fijarEscalaDelMonitor(1.0f);
+        EscalaInterfaz::fijarPreferencia(1.0f);
+        TemaEditor::aplicarEstilo(kVerdeOscuro);
+        const float padBase = ImGui::GetStyle().WindowPadding.x;
+        EscalaInterfaz::fijarPreferencia(2.0f);
+        TemaEditor::aplicarEstilo(kVerdeOscuro);
+        TemaEditor::aplicarEstilo(kVerdeOscuro);
+        const ImGuiStyle& s = ImGui::GetStyle();
+        CHECK(cerca(s.WindowPadding.x, padBase * 2.0f, 0.51f),
+              "con escala 2 el relleno se duplica una sola vez");
+        CHECK(cerca(s.FontScaleDpi, 2.0f), "la fuente sigue la escala vigente");
+        EscalaInterfaz::fijarPreferencia(0.0f);
+        EscalaInterfaz::fijarEscalaDelMonitor(1.5f);
+        CHECK(cerca(EscalaInterfaz::vigente(), 1.5f), "la preferencia automatica usa la del monitor");
+        EscalaInterfaz::fijarPreferencia(9.0f);
+        CHECK(cerca(EscalaInterfaz::vigente(), 4.0f), "la escala se acota a 4");
+        EscalaInterfaz::fijarPreferencia(0.1f);
+        CHECK(cerca(EscalaInterfaz::vigente(), 0.5f), "la escala se acota a 0.5");
+        EscalaInterfaz::tomarCambio();
+        CHECK(!EscalaInterfaz::tomarCambio(), "sin cambios no se pide reaplicar");
+        EscalaInterfaz::fijarPreferencia(1.25f);
+        CHECK(EscalaInterfaz::tomarCambio() && !EscalaInterfaz::tomarCambio(),
+              "un cambio se informa una sola vez");
+        EscalaInterfaz::fijarPreferencia(1.0f);
+        EscalaInterfaz::fijarEscalaDelMonitor(1.0f);
+        TemaEditor::aplicarEstilo(kVerdeOscuro);
     }
 
     ImGui::DestroyContext();

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -70,6 +70,8 @@ private:
     SceneSerializer* serializador_;
 
     GameObject* objetoPorIdInterno(int id) const;
+    // La raiz si `id` es 0 (la escena), nulo en otro caso.
+    GameObject* raizSiEsEscena(int id) const;
 
     // Resumen de un objeto (id, nombre, etiqueta, posiciones y componentes).
     VistaObjeto vistaDe(GameObject* objeto) const;

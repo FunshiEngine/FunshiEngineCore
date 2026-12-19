@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,64 +18,86 @@
 */
 #include "SettingsAnimador2D.h"
 
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+
 #include <imgui.h>
 
+#include "../../../Configuracion/EditorConfig.h"
+#include "../../../Events/EditorEventBus.h"
 #include "../../../Herramientas/TypeUtils.h"
-#include "../../../Objetos/Componentes/Animador2D.h"
-#include "../../../Objetos/Componentes/SpriteRenderer.h"
+#include "../../../Localizacion/Localizacion.h"
+#include "../../../Objetos/Componentes/Juego2D/Animador2D.h"
+#include "../../../Objetos/Componentes/Render/SpriteRenderer.h"
 #include "../../../Objetos/GameObject.h"
+#include "../../Tema/TemaEditor.h"
+#include "../../Widgets/Widgets.h"
+#include "../SelectorArchivoProyecto.h"
+
+using Localizacion::Texto;
+
+namespace {
+
+bool esGrafoJson(const std::string& ruta) {
+    if (ruta.empty()) return false;
+    std::string ext = std::filesystem::path(ruta).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext == ".json";
+}
+
+}  // namespace
 
 SettingsAnimador2D::SettingsAnimador2D(GameObject* objeto)
     : SettingsComponent(demangle(typeid(Animador2D).name())),
       gameObject_(objeto) {}
 
 Component* SettingsAnimador2D::getComponent() {
-    return gameObject_ ? gameObject_->getComponent<Animador2D>() : nullptr;
+    return objetivo<Animador2D>(gameObject_);
 }
 
 void SettingsAnimador2D::showDataComponent() {
-    Animador2D* anim =
-        gameObject_ ? gameObject_->getComponent<Animador2D>() : nullptr;
+    Animador2D* anim = objetivo<Animador2D>(gameObject_);
     if (!anim) return;
 
+    using Localizacion::tr;
     if (gameObject_->getComponent<SpriteRenderer>() == nullptr) {
-        ImGui::TextDisabled("Requiere un SpriteRenderer en el mismo objeto.");
+        Widgets::nota("%s", tr(Texto::RequiereUnSpriteRendererEnEl));
         return;
     }
 
-    int columnas = anim->getColumnas();
-    if (ImGui::DragInt("Columnas", &columnas, 0.1f, 1, 256))
-        anim->setColumnas(columnas);
-    int filas = anim->getFilas();
-    if (ImGui::DragInt("Filas", &filas, 0.1f, 1, 256))
-        anim->setFilas(filas);
-
-    float fps = anim->getFps();
-    if (ImGui::DragFloat("FPS", &fps, 0.1f, 0.1f, 240.0f, "%.1f"))
-        anim->setFps(fps);
-
-    int primer = anim->getPrimerFrame();
-    if (ImGui::DragInt("Primer frame", &primer, 0.1f, 0, 65535))
-        anim->setPrimerFrame(primer);
-    int ultimo = anim->getUltimoFrame();
-    if (ImGui::DragInt("Ultimo frame", &ultimo, 0.1f, -1, 65535)) {
-        if (ultimo >= 0 && ultimo < primer) ultimo = primer;
-        anim->setUltimoFrame(ultimo);
+    // Diagrama de estados (.animgraph.json)
+    ImGui::PushID("GrafoAnim2D");
+    CampoArchivo campoGrafo;
+    campoGrafo.etiqueta = "Diagrama";
+    campoGrafo.vacio = "Ninguno (.animgraph.json)";
+    std::string nuevoGrafo;
+    if (campoArchivo(&contexto_, campoGrafo, anim->rutaGrafoEstado(), esGrafoJson, nuevoGrafo)) {
+        anim->setRutaGrafoEstado(nuevoGrafo.empty() ? std::string()
+                                                    : EditorConfig::relativizarRuta(nuevoGrafo));
+        if (gameObject_) {
+            anim->aplicarFrameActual(*gameObject_);
+            gameObject_->setDirty(true);
+        }
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Ultimo frame < 0 usa hasta el final de la grilla.");
+    ImGui::PopID();
 
-    bool reproduciendo = anim->getReproduciendo();
-    if (ImGui::Checkbox("Reproduciendo", &reproduciendo))
-        anim->setReproduciendo(reproduciendo);
-    ImGui::SameLine();
-    bool bucle = anim->getBucle();
-    if (ImGui::Checkbox("Bucle", &bucle)) anim->setBucle(bucle);
-
-    ImGui::Text("Frame actual: %d / %d", anim->getFrameActual(),
-                anim->getTotalFrames());
-    ImGui::SameLine();
-    if (ImGui::Button("Reiniciar")) anim->reiniciar();
-
-    ImGui::TextDisabled("Recorta la textura del SpriteRenderer en uvRect.");
+    if (!anim->rutaGrafoEstado().empty()) {
+        if (anim->grafo()) {
+            Widgets::nota("Estado actual: %s", anim->nombreEstadoActual().c_str());
+        } else if (!anim->errorGrafo().empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, TemaEditor::color(TemaEditor::RolColor::Error));
+            ImGui::TextWrapped("%s", anim->errorGrafo().c_str());
+            ImGui::PopStyleColor();
+        }
+    } else {
+        Widgets::nota("Configura los estados, frames y FPS desde la pestana Animaciones.");
+    }
+    if (editorEventBus_ && Widgets::botonAncho("Abrir en pestana Animaciones##2d")) {
+        EditorEvent ev;
+        ev.type = EditorEventType::AbrirEnAnimaciones;
+        ev.objeto = gameObject_ ? gameObject_->getHandle() : ObjetoHandle{};
+        editorEventBus_->publish(ev);
+    }
 }

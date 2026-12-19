@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,32 +16,58 @@
 
     SPDX-License-Identifier: Apache-2.0
 */
-// La E/S de plataforma (dialogos nativos, xdg-open/ShellExecute, listado de
-// directorio) vive en FileManager; esta vista solo conversa con la fachada.
-#include "ContentFolderInterface.h"
+#include "ContentFolderInterfaceDetalle.h"
+#include "../../Localizacion/Localizacion.h"
+#include "../EditorTexto/DocumentoTexto.h"
+#include "../../Configuracion/AppsPorExtension.h"
+#include "../../Events/EditorEventBus.h"
+#include "../Tema/Escala.h"
+#include "../Widgets/Widgets.h"
+#include "../Widgets/Busqueda.h"
+#include "../../Assets/Tipos/TiposArchivo.h"
 
 #include <algorithm>
-#include <cstring>
-#include <filesystem>
+#include <cctype>
 
-#include "../../Herramientas/PathUtils.h"
-#include "../../Events/EditorEventBus.h"
-#include "../../FileManager/FileManager.h"
-#include "../../FileManager/FileSelection.h"
-#include "../../FileManager/IServicioDrop.h"
-#include "../../FileManager/IServicioPortapapeles.h"
-#include "../Estado/StatusBarInterface.h"
-#include "../WindowNames.h"
-#include "SoltarEnCarpeta.h"
-#include "CrearCarpeta.h"
-#include "ImportarArchivos.h"
-#include "../../Herramientas/IconosGUI/IconosGUI.h"
-#include <imgui.h>
+using Localizacion::Texto;
 
-namespace fs = std::filesystem;
+namespace {
+
+// Tipo que se muestra en gris debajo del nombre de cada tarjeta.
+std::string tipoLegible(const FileManager::EntradaDirectorio& entrada) {
+    if (entrada.esCarpeta) return Localizacion::tr(Texto::TipoCarpeta);
+    std::string ext = entrada.extension;
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    if (ext == ".mtl") return Localizacion::tr(Texto::TipoMaterial);
+    switch (TiposArchivo::clasificar(entrada.ruta)) {
+    case TipoArchivo::Prefab: return Localizacion::tr(Texto::TipoPrefab);
+    case TipoArchivo::Modelo3D: return Localizacion::tr(Texto::TipoModelo3D);
+    case TipoArchivo::Imagen: return Localizacion::tr(Texto::Imagen);
+    case TipoArchivo::Audio: return Localizacion::tr(Texto::Audio);
+    case TipoArchivo::Tileset: return Localizacion::tr(Texto::TipoTileset);
+    case TipoArchivo::PerfilParticulas: return Localizacion::tr(Texto::TipoParticulas);
+    case TipoArchivo::ClipAnimacion: return Localizacion::tr(Texto::TipoAnimacion);
+    case TipoArchivo::InterfazHtml: return Localizacion::tr(Texto::TipoInterfazHtml);
+    case TipoArchivo::ScriptCpp: return std::string(Localizacion::tr(Texto::Script)) + " C++";
+    case TipoArchivo::ScriptJava: return std::string(Localizacion::tr(Texto::Script)) + " Java";
+    case TipoArchivo::ScriptRust: return std::string(Localizacion::tr(Texto::Script)) + " Rust";
+    case TipoArchivo::ScriptKotlin: return std::string(Localizacion::tr(Texto::Script)) + " Kotlin";
+    case TipoArchivo::Proyecto: return Localizacion::tr(Texto::TipoProyecto);
+    case TipoArchivo::Desconocido: break;
+    }
+    // Sin tipo conocido: la extension en mayusculas (TXT, MTL, ...).
+    if (ext.size() > 1) {
+        std::string mayus = ext.substr(1);
+        for (char& c : mayus) c = (char)std::toupper((unsigned char)c);
+        return mayus;
+    }
+    return Localizacion::tr(Texto::Archivo);
+}
+
+}  // namespace
 
 ContentFolderInterface::ContentFolderInterface(bool stateGUI, FileManager* fileManager)
-    : GeneralUserInterface(WindowNames::ShowFolder, stateGUI, ImGuiWindowFlags_MenuBar),
+    : GeneralUserInterface(WindowNames::ShowFolder, stateGUI, ImGuiWindowFlags_None),
       fileManager(fileManager) {}
 
 void ContentFolderInterface::setIconosGUI(IconosGUI* iconosG) { iconosGUI = iconosG; }
@@ -52,6 +78,11 @@ void ContentFolderInterface::setEditorEventBus(EditorEventBus* bus) noexcept {
 
 void ContentFolderInterface::setStatusBar(StatusBarInterface* barra) noexcept {
     statusBar_ = barra;
+}
+
+void ContentFolderInterface::setConsultaArchivoAbierto(
+    std::function<int(const std::string&)> consulta) {
+    consultaArchivoAbierto_ = std::move(consulta);
 }
 
 void ContentFolderInterface::importarRutas(
@@ -78,23 +109,20 @@ void ContentFolderInterface::importarRutas(
     if (statusBar_ == nullptr) return;
 
     if (!resultado.errores.empty()) {
-        std::string mensaje = "No se pudo importar ";
-        if (resultado.copiados > 0) {
-            mensaje = "Se importaron " + std::to_string(resultado.copiados) +
-                       " elementos y ";
-        }
-        mensaje += resultado.errores.front();
+        std::string mensaje =
+            resultado.copiados > 0
+                ? Localizacion::formato(Texto::ImportadosConError, resultado.copiados,
+                                        resultado.errores.front().c_str())
+                : Localizacion::formato(Texto::NoSePudoImportar, resultado.errores.front().c_str());
         if (resultado.errores.size() > 1) {
-            mensaje += " (y " + std::to_string(resultado.errores.size() - 1) +
-                       " mas)";
+            mensaje += Localizacion::formato(Texto::YMas,
+                                             static_cast<int>(resultado.errores.size() - 1));
         }
         statusBar_->mostrarMensaje(mensaje);
         return;
     }
 
-    statusBar_->mostrarMensaje("Se importaron " +
-                                std::to_string(resultado.copiados) +
-                                " elementos en la carpeta visible.");
+    statusBar_->mostrarMensaje(Localizacion::formato(Texto::ImportadosN, resultado.copiados));
 }
 
 void ContentFolderInterface::atenderPegadoDelSistema(
@@ -109,8 +137,7 @@ void ContentFolderInterface::atenderPegadoDelSistema(
     if (portapapeles == nullptr) {
         if (statusBar_ != nullptr) {
             statusBar_->mostrarMensaje(
-                "El portapapeles del sistema no esta disponible en este "
-                "motor.");
+                Localizacion::tr(Texto::ElPortapapelesDelSistemaNo));
         }
         return;
     }
@@ -120,7 +147,7 @@ void ContentFolderInterface::atenderPegadoDelSistema(
         if (statusBar_ != nullptr) {
             statusBar_->mostrarMensaje(
                 motivo.empty()
-                    ? "El portapapeles del sistema no esta disponible."
+                    ? std::string(Localizacion::tr(Texto::PortapapelesNoDisponible))
                     : motivo);
         }
         return;
@@ -130,7 +157,7 @@ void ContentFolderInterface::atenderPegadoDelSistema(
     if (rutas.empty()) {
         if (statusBar_ != nullptr) {
             statusBar_->mostrarMensaje(
-                "El portapapeles del sistema no tiene archivos.");
+                Localizacion::tr(Texto::ElPortapapelesDelSistemaNo2));
         }
         return;
     }
@@ -157,19 +184,32 @@ std::string ContentFolderInterface::crearNuevoElemento() {
         // rutaVisible.
     } else {
         std::string nombre = nombreNuevo;
-        if (creandoScript || creandoScriptJava) {
-            const std::string ext = creandoScriptJava ? ".java" : ".cpp";
+        const bool esScriptNuevo = creandoScript || creandoScriptJava ||
+                                   creandoScriptRust || creandoScriptKotlin;
+        if (esScriptNuevo) {
+            const std::string ext =
+                creandoScriptJava
+                    ? ".java"
+                    : (creandoScriptRust
+                           ? ".rs"
+                           : (creandoScriptKotlin ? ".kt" : ".cpp"));
             if (nombre.find(ext) == std::string::npos) nombre += ext;
         }
 
         // Script componente usa la convencion <ClassName>.ext: la clase es el
         // nombre sin extension. La plantilla vive en FileManager.
         std::string contenido;
-        if (creandoScript || creandoScriptJava) {
+        if (esScriptNuevo) {
             std::string clase = nombre;
             const size_t dot = clase.find_last_of('.');
             if (dot != std::string::npos) clase = clase.substr(0, dot);
-            contenido = fileManager->plantillaScript(clase, creandoScriptJava);
+            const std::string lang =
+                creandoScriptJava
+                    ? "java"
+                    : (creandoScriptRust
+                           ? "rust"
+                           : (creandoScriptKotlin ? "kotlin" : "cpp"));
+            contenido = fileManager->plantillaScriptLenguaje(clase, lang);
         }
 
         const std::string ruta = destFolder + PATH_SEP + nombre;
@@ -183,6 +223,8 @@ std::string ContentFolderInterface::crearNuevoElemento() {
     creandoCarpeta = false;
     creandoScript = false;
     creandoScriptJava = false;
+    creandoScriptRust = false;
+    creandoScriptKotlin = false;
     memset(nombreNuevo, 0, sizeof(nombreNuevo));
     return std::string();  // sin error: el elemento quedo creado
 }
@@ -199,33 +241,44 @@ void ContentFolderInterface::recorrer(const std::string& path) {
         cacheMtime = mtime;
         if (!FileManager::listarDirectorio(path, cacheEntradas))
             cacheEntradas.clear();
+        cacheTipos.clear();
+        cacheTipos.reserve(cacheEntradas.size());
+        for (const FileManager::EntradaDirectorio& entrada : cacheEntradas)
+            cacheTipos.push_back(tipoLegible(entrada));
     }
 
-    // Dibujo del grid desde el cache (mismo layout del grid de iconos).
-    const float iconSize = 113.1f;
-    const float spacing = 16.0f;
-    const float stepX = iconSize + spacing;
-    const float altoTexto = ImGui::GetTextLineHeightWithSpacing();
-    const float altoCelda = iconSize + altoTexto;
+    // Tarjetas: cada entrada es una caja con su icono, el nombre y el tipo en
+    // gris. El tamano lo elige la barra del panel.
+    const float escala = std::clamp(tamanoTarjetas_, 0.5f, 2.0f);
+    const float anchoTarjeta = Ui::px(104.0f) * escala;
+    const float altoTarjeta =
+        Ui::px(72.0f) * escala + ImGui::GetTextLineHeight() * 2.0f + Ui::px(12.0f);
+    const float spacing = Ui::px(10.0f);
+    const float stepX = anchoTarjeta + spacing;
+    const float stepY = altoTarjeta + spacing;
 
+    ImGui::Dummy(ImVec2(0.0f, Ui::px(2.0f)));
     float xBase = ImGui::GetCursorPosX();
     float availX = ImGui::GetContentRegionAvail().x;
     int columnas = std::max(1, (int)((availX + spacing) / stepX));
     float yInicio = ImGui::GetCursorPosY();
 
+    const bool filtrando = !Busqueda::filtroVacio(filtro_);
+    size_t visibles = 0;
     for (size_t i = 0; i < cacheEntradas.size(); ++i) {
         const FileManager::EntradaDirectorio& entrada = cacheEntradas[i];
         const std::string& nombre = entrada.nombre;
+        if (filtrando && !Busqueda::coincide(nombre, filtro_)) continue;
         const std::string& fullPath = entrada.ruta;
         const bool esCarpeta = entrada.esCarpeta;
         const std::string& extension = entrada.extension;
-        size_t dot = nombre.find_last_of('.');
 
         std::string uniqueID = "##" + fullPath;
 
-        int fila = (int)(i / (size_t)columnas);
-        int col = (int)(i % (size_t)columnas);
-        ImGui::SetCursorPosY(yInicio + fila * altoCelda);
+        int fila = (int)(visibles / (size_t)columnas);
+        int col = (int)(visibles % (size_t)columnas);
+        ++visibles;
+        ImGui::SetCursorPosY(yInicio + fila * stepY);
         ImGui::SetCursorPosX(xBase + col * stepX);
 
         ImGui::BeginGroup();
@@ -236,24 +289,57 @@ void ContentFolderInterface::recorrer(const std::string& path) {
             icono = esCarpeta ? iconosGUI->getIconoCarpeta() : iconosGUI->getIconoPorExtension(extension);
         }
 
-        if (icono != ImTextureID_Invalid) {
-            ImVec4 baseButton = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-            ImGui::PushStyleColor(ImGuiCol_Button, baseButton);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(baseButton.x * 1.4f, baseButton.y * 1.4f, baseButton.z * 1.4f, baseButton.w));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(baseButton.x * 1.8f, baseButton.y * 1.8f, baseButton.z * 1.8f, baseButton.w));
+        const ImVec2 minimo = ImGui::GetCursorScreenPos();
+        const ImVec2 maximo(minimo.x + anchoTarjeta, minimo.y + altoTarjeta);
+        if (ImGui::InvisibleButton(uniqueID.c_str(), ImVec2(anchoTarjeta, altoTarjeta)))
+            seleccionado_ = fullPath;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) seleccionado_ = fullPath;
+        const std::string& tipo = i < cacheTipos.size() ? cacheTipos[i] : std::string();
+        const int estadoAbierto =
+            (!esCarpeta && consultaArchivoAbierto_) ? consultaArchivoAbierto_(fullPath) : 0;
+        Widgets::tarjeta(minimo, maximo, icono, nombre.c_str(), tipo.c_str(),
+                         seleccionado_ == fullPath, ImGui::IsItemHovered(),
+                         estadoAbierto >= 1, estadoAbierto >= 2);
 
-            // Ignoramos el retorno de ImageButton (clic simple)
-            ImGui::ImageButton(uniqueID.c_str(), icono, ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0));
-
-            ImGui::PopStyleColor(3);
-        } else {
-            const char* icon = esCarpeta ? "F" : "A";
-            ImGui::Button(icon, ImVec2(iconSize, iconSize));
-        }
-
-        // Menu contextual de la celda -> Renombrar / Eliminar (archivo o carpeta).
+        // Menu contextual de la celda -> Abrir / Configurar app / Renombrar / Eliminar.
         if (ImGui::BeginPopupContextItem("PopRenombrar")) {
-            if (ImGui::MenuItem("Renombrar")) {
+            if (!esCarpeta && DocumentoTexto::esEditable(fullPath)) {
+                const std::string extNorm = AppsPorExtension::normalizarExtension(extension);
+                const std::string appExt = AppsPorExtension::obtener(extNorm);
+                if (eventoArchivos_ && ImGui::MenuItem("Abrir en Editor de texto")) {
+                    EditorEvent ev;
+                    ev.type = EditorEventType::AbrirEnEditorTexto;
+                    ev.ruta = fullPath;
+                    eventoArchivos_->publish(ev);
+                    ImGui::CloseCurrentPopup();
+                }
+                if (!appExt.empty()) {
+                    const std::string lblApp =
+                        "Abrir con " + AppsPorExtension::nombreLegible(appExt);
+                    if (ImGui::MenuItem(lblApp.c_str())) {
+                        if (!FileManager::abrirConAppExterna(appExt, fullPath) && eventoArchivos_) {
+                            EditorEvent ev;
+                            ev.type = EditorEventType::AbrirEnEditorTexto;
+                            ev.ruta = fullPath;
+                            eventoArchivos_->publish(ev);
+                        }
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                if (!extNorm.empty()) {
+                    const std::string lblConfig =
+                        "Establecer app por defecto (" + extNorm + ")...";
+                    if (ImGui::MenuItem(lblConfig.c_str())) {
+                        extensionConfigApp_ = extNorm;
+                        std::snprintf(comandoAppExtension_, sizeof(comandoAppExtension_), "%s",
+                                      appExt.c_str());
+                        abrirPopupAppExtension_ = true;
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                ImGui::Separator();
+            }
+            if (ImGui::MenuItem(Localizacion::etiqueta(Texto::Renombrar).c_str())) {
                 // El modal compartido se encarga del disco y del aviso a la
                 // escena; aca solo se le pasa el elemento y su nombre actual.
                 modalRenombrar.solicitar(fullPath, esCarpeta, nombre);
@@ -261,13 +347,36 @@ void ContentFolderInterface::recorrer(const std::string& path) {
             }
             ImGui::Separator();
             if (esCarpeta) {
-                if (ImGui::MenuItem("Eliminar Carpeta")) {
+                if (ImGui::MenuItem(Localizacion::etiqueta(Texto::EliminarCarpeta).c_str())) {
                     carpetaAEliminarGrid = fullPath;
                     confirmarEliminarCarpetaGrid = true;
                     ImGui::CloseCurrentPopup();
                 }
             } else {
-                if (ImGui::MenuItem("Eliminar Archivo")) {
+                if (eventoArchivos_ && (extension == ".png" || extension == ".jpg" ||
+                                        extension == ".jpeg" || extension == ".bmp" ||
+                                        extension == ".tga")) {
+                    if (ImGui::MenuItem("Editar en pestana Sprites")) {
+                        EditorEvent ev;
+                        ev.type = EditorEventType::AbrirEnEditorSprites;
+                        ev.ruta = fullPath;
+                        eventoArchivos_->publish(ev);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::Separator();
+                } else if (eventoArchivos_ &&
+                           nombre.size() > 15 &&
+                           nombre.compare(nombre.size() - 15, 15, ".animgraph.json") == 0) {
+                    if (ImGui::MenuItem("Abrir en pestana Animaciones")) {
+                        EditorEvent ev;
+                        ev.type = EditorEventType::AbrirEnAnimaciones;
+                        ev.ruta = fullPath;
+                        eventoArchivos_->publish(ev);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::Separator();
+                }
+                if (ImGui::MenuItem(Localizacion::etiqueta(Texto::EliminarArchivo).c_str())) {
                     archivoAEliminar = fullPath;
                     confirmarEliminarArchivo = true;
                     ImGui::CloseCurrentPopup();
@@ -295,25 +404,44 @@ void ContentFolderInterface::recorrer(const std::string& path) {
             } else if (!esCarpeta) {
                 // Abre el archivo con la app predeterminada del sistema (la E/S
                 // nativa vive en FileManager; aqui solo se delega).
-                FileManager::abrirConAppPredeterminada(fullPath);
+                // Los archivos de texto y scripts se abren en el editor de
+                // texto del motor; el resto, con la app del sistema.
+                if (eventoArchivos_ &&
+                    nombre.size() > 15 &&
+                    nombre.compare(nombre.size() - 15, 15, ".animgraph.json") == 0) {
+                    EditorEvent abrir;
+                    abrir.type = EditorEventType::AbrirEnAnimaciones;
+                    abrir.ruta = fullPath;
+                    eventoArchivos_->publish(abrir);
+                } else if (eventoArchivos_ &&
+                           (extension == ".png" || extension == ".bmp" ||
+                            extension == ".tga")) {
+                    EditorEvent abrir;
+                    abrir.type = EditorEventType::AbrirEnEditorSprites;
+                    abrir.ruta = fullPath;
+                    eventoArchivos_->publish(abrir);
+                } else if (DocumentoTexto::esEditable(fullPath) && eventoArchivos_) {
+                    const std::string appExt = AppsPorExtension::obtener(extension);
+                    if (!appExt.empty() && FileManager::abrirConAppExterna(appExt, fullPath)) {
+                        // Abierto con la aplicacion externa configurada para esta extension.
+                    } else {
+                        EditorEvent abrir;
+                        abrir.type = EditorEventType::AbrirEnEditorTexto;
+                        abrir.ruta = fullPath;
+                        eventoArchivos_->publish(abrir);
+                    }
+                } else {
+                    FileManager::abrirConAppPredeterminada(fullPath);
+                }
             }
         }
 
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            // Un solo payload por arrastre: ImGui guarda UNO y un segundo
+            // SetDragDropPayload lo reemplaza. Cada destino decide si acepta el
+            // archivo mirando su tipo (TiposArchivo::clasificar).
             ImGui::SetDragDropPayload("ARCHIVO_PATH", fullPath.c_str(), fullPath.size() + 1);
-            // Payloads semanticos segun la extension: los destinos pueden
-            // aceptar solo el tipo que les interesa (p. ej. una textura de
-            // particulas acepta TEXTURA_ASSET, un campo de prefab acepta
-            // PREFAB_ASSET) sin confundirse con el arrastre de carpetas.
-            std::filesystem::path p(fullPath);
-            std::string ext = p.extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (ext == ".prefab")
-                ImGui::SetDragDropPayload("PREFAB_ASSET", fullPath.c_str(), fullPath.size() + 1);
-            else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp")
-                ImGui::SetDragDropPayload("TEXTURA_ASSET", fullPath.c_str(), fullPath.size() + 1);
-            ImGui::Text("Soltar en zona de destino");
+            ImGui::Text("%s", Localizacion::tr(Texto::SoltarEnZonaDeDestino));
             ImGui::Text("%s", nombre.c_str());
             ImGui::EndDragDropSource();
         }
@@ -330,9 +458,9 @@ void ContentFolderInterface::recorrer(const std::string& path) {
                 if (strcmp(arrastre->DataType, "ARCHIVO_PATH") == 0 &&
                     ImGui::IsItemHovered()) {
                     if (ctrlOCmd())
-                        ImGui::SetTooltip("Copiar dentro de %s", nombre.c_str());
+                        ImGui::SetTooltip(Localizacion::tr(Texto::CopiarDentroDe), nombre.c_str());
                     else
-                        ImGui::SetTooltip("Mover a %s  (Ctrl = copiar)",
+                        ImGui::SetTooltip(Localizacion::tr(Texto::MoverACtrlCopiar),
                                           nombre.c_str());
                 }
             }
@@ -361,21 +489,11 @@ void ContentFolderInterface::recorrer(const std::string& path) {
             }
         }
 
-        std::string nombreMostrado = (dot != std::string::npos && dot != 0) ? nombre.substr(0, dot) : nombre;
-        bool truncado = false;
-        if (ImGui::CalcTextSize(nombreMostrado.c_str()).x > iconSize) {
-            while (!nombreMostrado.empty() && ImGui::CalcTextSize((nombreMostrado + "...").c_str()).x > iconSize)
-                nombreMostrado.pop_back();
-            nombreMostrado += "...";
-            truncado = true;
-        }
-
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (iconSize - ImGui::CalcTextSize(nombreMostrado.c_str()).x) * 0.5f));
-        ImGui::Text("%s", nombreMostrado.c_str());
-
-        if (truncado && ImGui::IsItemHovered()) {
+        // El nombre puede quedar cortado en la tarjeta: completo al pasar.
+        if (ImGui::IsItemHovered() && !ImGui::GetDragDropPayload() &&
+            ImGui::CalcTextSize(nombre.c_str()).x > anchoTarjeta - Ui::px(12.0f)) {
             if (!esCarpeta && !extension.empty())
-                ImGui::SetTooltip("%s\nTipo: %s", nombre.c_str(), extension.c_str());
+                ImGui::SetTooltip(Localizacion::tr(Texto::NombreYTipo), nombre.c_str(), extension.c_str());
             else
                 ImGui::SetTooltip("%s", nombre.c_str());
         }
@@ -383,393 +501,13 @@ void ContentFolderInterface::recorrer(const std::string& path) {
         ImGui::PopID();
         ImGui::EndGroup();
     }
-}
-
-void ContentFolderInterface::initGUI() {
-    FileSelection* sel = fileManager->getSelection();
-    // Guard: sel puede ser nullptr si fileManager no esta inicializado
-    if (!sel) {
-        ImGui::Begin(getNameGui().c_str(), &dockAlive_, getFlagGui());
-        ImGui::End();
-        return;
+    if (filtrando && visibles == 0) {
+        ImGui::SetCursorPosY(yInicio);
+        ImGui::TextDisabled("%s", Localizacion::tr(Texto::SinResultados));
+    } else if (visibles > 0) {
+        // Que el area desplazable llegue hasta la ultima fila.
+        const int filas = (int)((visibles + (size_t)columnas - 1) / (size_t)columnas);
+        ImGui::SetCursorPos(ImVec2(xBase, yInicio + filas * stepY - spacing));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
     }
-    // Usa dockAlive_ (siempre true) para que la ventana exista en g.Windows
-    // cada frame y ImGui pueda re-aplicar su DockId al restaurar el ini.
-    // stateGUI controla solo la visibilidad visual (usuario cierra con X).
-    ImGui::Begin(getNameGui().c_str(), &dockAlive_, getFlagGui());
-
-    // Nota: carpetaActual se valida y re-resuelve en FileManager::refrescar()
-    // cuando cambia contadorCambios. Aquí no dereferenciamos carpetaActual
-    // para evitar crashes si es un puntero colgante (p.ej. tras borrar la
-    // carpeta que se estaba viendo; contentGUI() la anula antes de borrar).
-
-    // Barra de menu: la ventana se creo con ImGuiWindowFlags_MenuBar pero nunca
-    // la dibujo, y es el lugar natural para decir que carpeta se esta viendo.
-    // Antes no se mostraba el nombre en ningun lado y con varias carpetas
-    // abiertas no habia forma de saber donde estabas.
-    if (ImGui::BeginMenuBar()) {
-        if (sel->carpetaActual) {
-            // Guardar ruta antes de cualquier modificación para evitar
-            // desreferenciar tras poner carpetaActual a nullptr
-            const std::string pathRoot = sel->carpetaActual->getPathRoot();
-            const std::string pathName = sel->carpetaActual->getPathName();
-            const std::string pathCompleta =
-                pathRoot + PATH_SEP + pathName;
-
-            // Botón para subir al padre (más pequeño)
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
-            if (ImGui::SmallButton("..")) {
-                fs::path padrePath(pathName);
-                padrePath = padrePath.parent_path();
-                if (!padrePath.empty() && padrePath != padrePath.root_name()) {
-                    std::string rutaPadre = pathRoot + PATH_SEP + padrePath.string();
-                    sel->rutaVisible = rutaPadre;
-                } else {
-                    // Si no hay padre (raiz), ir a la raiz del proyecto
-                    if (fileManager) {
-                        sel->rutaVisible = pathRoot + PATH_SEP + fileManager->getRootName();
-                    } else {
-                        sel->rutaVisible = pathRoot;
-                    }
-                }
-                sel->carpetaActual = nullptr;
-                sel->contadorCambios++;
-                cacheCarpeta.clear();
-                cacheMtime = std::filesystem::file_time_type{};
-            }
-            ImGui::PopStyleVar();
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Subir a carpeta padre");
-            }
-            ImGui::SameLine();
-            ImGui::TextUnformatted(pathName.empty() ? "(raiz)" : pathName.c_str());
-            // La ruta completa en el tooltip: dos carpetas de sitios distintos
-            // pueden llamarse igual, y con varias abiertas el nombre solo no
-            // dice donde estas.
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", pathCompleta.c_str());
-            }
-        }
-        ImGui::EndMenuBar();
-    }
-
-    if (ImGui::BeginPopupContextWindow("AddFilesPopup", ImGuiPopupFlags_MouseButtonRight)) {
-        if (ImGui::MenuItem("New Script")) {
-            // Abre dialogo para elegir tipo de script (C++ o Java)
-            tipoScriptSeleccionado = 0; // default C++
-            abrirPopupTipoScript = true;
-            ImGui::CloseCurrentPopup();
-        }
-        if (ImGui::MenuItem("New Folder")) {
-            creandoCarpeta = true; creandoScript = false;
-            creandoScriptJava = false;
-            memset(nombreNuevo, 0, sizeof(nombreNuevo));
-            abrirPopupNombre = true;
-            ImGui::CloseCurrentPopup();
-        }
-        if (ImGui::MenuItem("New File")) {
-            creandoCarpeta = false; creandoScript = false;
-            creandoScriptJava = false;
-            memset(nombreNuevo, 0, sizeof(nombreNuevo));
-            abrirPopupNombre = true;
-            ImGui::CloseCurrentPopup();
-        }
-        if (ImGui::MenuItem("Copy Exist Folder") && sel->carpetaActual) {
-            std::string sourceFolder = FileManager::seleccionarCarpetaSistema();
-            if (!sourceFolder.empty()) {
-                const std::string destFolder =
-                    sel->carpetaActual->getPathRoot() + PATH_SEP +
-                    sel->carpetaActual->getPathName();
-                // La barra invertida solo separa donde el sistema la trata
-                // como separador; en Linux es un caracter del nombre.
-                const std::string::size_type pos = indiceSeparadorFinal(sourceFolder);
-                std::string folderName = (pos != std::string::npos) ? sourceFolder.substr(pos + 1) : sourceFolder;
-                const std::string finalDest = destFolder + PATH_SEP + folderName;
-                if (fileManager->copiarCarpeta(sourceFolder, finalDest)) {
-                    // El arbol se rescancea porque aparecen carpetas nuevas.
-                    sel->contadorCambios++;
-                }
-            }
-        }
-        if (ImGui::MenuItem("Copy Exist File") && sel->carpetaActual) {
-            std::string sourceFile = FileManager::seleccionarArchivoSistema();
-            if (!sourceFile.empty()) {
-                const std::string destFolder =
-                    sel->carpetaActual->getPathRoot() + PATH_SEP +
-                    sel->carpetaActual->getPathName();
-                const std::string::size_type pos = indiceSeparadorFinal(sourceFile);
-                std::string fileName = (pos != std::string::npos) ? sourceFile.substr(pos + 1) : sourceFile;
-                const std::string finalDest = destFolder + PATH_SEP + fileName;
-                // Sin contador: copiar un archivo no modifica el arbol.
-                fileManager->copiarArchivo(sourceFile, finalDest);
-                // Invalidacion explicita del cache del grid: el mtime del
-                // directorio puede no haberse actualizado todavia, y el
-                // archivo copiado tiene que aparecer en el panel (mismo
-                // criterio que el resto de operaciones del panel).
-                invalidarCache();
-            }
-        }
-        ImGui::EndPopup();
-    }
-
-    if (abrirPopupNombre) {
-        ImGui::OpenPopup("Ingresar nombre");
-        abrirPopupNombre = false;
-        errorNuevoElemento.clear();
-    }
-
-    if (ImGui::BeginPopupModal("Ingresar nombre", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::Text("Escribe el nombre del %s:",
-                    creandoCarpeta ? "folder"
-                                   : (creandoScriptJava ? "script java"
-                                                        : (creandoScript ? "script C++"
-                                                                         : "file")));
-        const bool enter = ImGui::InputText(
-            "##nombreNuevo", nombreNuevo, IM_ARRAYSIZE(nombreNuevo),
-            ImGuiInputTextFlags_EnterReturnsTrue);
-        const bool confirmado = ImGui::Button("Crear", ImVec2(120, 0)) || enter;
-        if (confirmado) {
-            // Cierra solo si el elemento quedo creado; si no, el popup sigue
-            // abierto con el motivo y el texto para corregirlo.
-            errorNuevoElemento = crearNuevoElemento();
-            if (errorNuevoElemento.empty())
-                ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        const bool cancelar = ImGui::Button("Cancelar", ImVec2(120, 0)) ||
-                              ImGui::IsKeyPressed(ImGuiKey_Escape);
-        if (cancelar) {
-            memset(nombreNuevo, 0, sizeof(nombreNuevo));
-            ImGui::CloseCurrentPopup();
-        }
-        if (!errorNuevoElemento.empty())
-            ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f), "%s",
-                               errorNuevoElemento.c_str());
-        ImGui::EndPopup();
-    }
-
-    // Renombre del elemento del grid. El modal (campo enfocado al abrir,
-    // Enter confirma) y el camino de disco/aviso viven en RenombrarElemento.h,
-    // compartidos con el arbol.
-    const RenombrarElemento::Resultado renombre = modalRenombrar.dibujar();
-    if (renombre.confirmado &&
-        RenombrarElemento::ejecutar(fileManager, eventoArchivos_,
-                                    renombre.ruta, renombre.nombreNuevo)) {
-        // Si era carpeta, el arbol se rescancea; el cache del grid se invalida
-        // solo por mtime en el proximo recorrer().
-        if (renombre.esCarpeta) sel->contadorCambios++;
-    }
-
-    // Modal para seleccionar tipo de script (C++ o Java)
-    if (abrirPopupTipoScript) {
-        ImGui::OpenPopup("Seleccionar Tipo de Script");
-        abrirPopupTipoScript = false;
-    }
-    if (ImGui::BeginPopupModal("Seleccionar Tipo de Script", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Selecciona el tipo de script a crear:");
-        ImGui::Separator();
-        if (ImGui::RadioButton("C++ (.cpp)", &tipoScriptSeleccionado, 0)) {}
-        if (ImGui::RadioButton("Java (.java)", &tipoScriptSeleccionado, 1)) {}
-        ImGui::Separator();
-        const bool confirmado = ImGui::Button("Continuar", ImVec2(120, 0)) ||
-                                (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter));
-        if (confirmado) {
-            creandoCarpeta = false;
-            creandoScript = (tipoScriptSeleccionado == 0);
-            creandoScriptJava = (tipoScriptSeleccionado == 1);
-            memset(nombreNuevo, 0, sizeof(nombreNuevo));
-            abrirPopupNombre = true;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-
-    // Modal de confirmacion para eliminar archivo
-    if (confirmarEliminarArchivo && !archivoAEliminar.empty()) {
-        ImGui::OpenPopup("ConfirmarEliminarArchivo");
-        confirmarEliminarArchivo = false;
-    }
-    if (ImGui::BeginPopupModal("ConfirmarEliminarArchivo", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Eliminar archivo \"%s\"?", archivoAEliminar.c_str());
-        ImGui::Text("Esta accion no se puede deshacer.");
-        if (ImGui::Button("Eliminar", ImVec2(120, 0))) {
-            archivoAEliminarConfirmado = archivoAEliminar;
-            archivoAEliminar.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
-            archivoAEliminar.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-
-    // Modal de confirmacion para eliminar carpeta desde el grid
-    if (confirmarEliminarCarpetaGrid && !carpetaAEliminarGrid.empty()) {
-        ImGui::OpenPopup("ConfirmarEliminarCarpetaGrid");
-        confirmarEliminarCarpetaGrid = false;
-    }
-    if (ImGui::BeginPopupModal("ConfirmarEliminarCarpetaGrid", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Eliminar carpeta \"%s\" y todo su contenido?", carpetaAEliminarGrid.c_str());
-        ImGui::Text("Esta accion no se puede deshacer.");
-        if (ImGui::Button("Eliminar", ImVec2(120, 0))) {
-            carpetaAEliminarGridConfirmada = carpetaAEliminarGrid;
-            carpetaAEliminarGrid.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
-            carpetaAEliminarGrid.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-}
-
-void ContentFolderInterface::contentGUI() {
-    FileSelection* sel = fileManager->getSelection();
-    if (!sel->carpetaActual) return;
-    const std::string destFolder =
-        sel->carpetaActual->getPathRoot() + PATH_SEP +
-        sel->carpetaActual->getPathName();
-
-    // Eliminacion diferida: ejecutada ANTES de recorrer() para que el cache
-    // del grid se invalide y no muestre el elemento "fantasma" en este frame.
-    if (!archivoAEliminarConfirmado.empty()) {
-        fileManager->eliminarArchivo(archivoAEliminarConfirmado);
-        // Forzar invalidacion del cache: el mtime del directorio puede no
-        // actualizarse inmediatamente en algunos FS; limpiamos el cache manualmente.
-        invalidarCache();
-        archivoAEliminarConfirmado.clear();
-        // No sube contadorCambios: archivos no estan en el arbol de carpetas.
-    }
-    if (!carpetaAEliminarGridConfirmada.empty()) {
-        // Si la carpeta que se va a eliminar es la que se esta viendo,
-        // navegar a la carpeta padre ANTES de borrar para no quedar
-        // en una vista invalida.
-        if (sel->carpetaActual) {
-            std::string rutaActual =
-                sel->carpetaActual->getPathRoot() + PATH_SEP + sel->carpetaActual->getPathName();
-            if (rutaActual == carpetaAEliminarGridConfirmada) {
-                // Construir ruta del padre: pathRoot + parent path del pathName
-                fs::path padrePath(sel->carpetaActual->getPathName());
-                padrePath = padrePath.parent_path();
-                if (!padrePath.empty() && padrePath != padrePath.root_name()) {
-                    std::string rutaPadre = sel->carpetaActual->getPathRoot() + PATH_SEP + padrePath.string();
-                    sel->rutaVisible = rutaPadre;  // Solo actualizar ruta; NO tocar carpetaActual
-                } else {
-                    // Si no hay padre (raiz), ir a la raiz del proyecto
-                    sel->rutaVisible = sel->carpetaActual->getPathRoot() + PATH_SEP + fileManager->getRootName();
-                }
-
-                // Invalidar carpetaActual AHORA para que initGUI() no intente
-                // acceder a un puntero colgante (la carpeta se borra del disco y
-                // el arbol se reconstruira en el proximo frame via contadorCambios).
-                sel->carpetaActual = nullptr;
-
-                // Subir contador para que el arbol se refresque en el SIGUIENTE frame
-                // y re-resuelva carpetaActual desde rutaVisible (FileManager::refrescar)
-                sel->contadorCambios++;
-            }
-        }
-
-        // AHORA sí: ejecutar borrado (la vista ya está en carpeta padre via rutaVisible)
-        if (fileManager->eliminarCarpeta(carpetaAEliminarGridConfirmada)) {
-            // contadorCambios ya se subio arriba
-        }
-        // Forzar invalidacion del cache del grid tambien para carpetas.
-        invalidarCache();
-        carpetaAEliminarGridConfirmada.clear();
-    }
-
-    // Archivos soltados sobre la ventana del editor desde el explorador del
-    // sistema: el sistema los entrega fuera del frame de la GUI, asi que el
-    // servicio los encola y aqui se drenan, cuando ya se sabe que carpeta
-    // esta viendo (la visible es el destino).
-    if (IServicioDrop* receptor = fileManager->getReceptorDrop()) {
-        const std::vector<std::string> rutas = receptor->drenar();
-        if (!rutas.empty()) importarRutas(rutas, destFolder);
-    }
-
-    // Pegar con Ctrl+V lo que el sistema tiene en el portapapeles.
-    atenderPegadoDelSistema(destFolder);
-
-    recorrer(destFolder);
-
-    // Zona de drop del grid: mientras se arrastra un "ARCHIVO_PATH" (desde este
-    // mismo grid o de otro origen del editor, p.ej. el inspector), el espacio
-    // vacio bajo las celdas es destino: soltar MUEVE el elemento a la carpeta
-    // visible, y con Ctrl lo copia (misma semantica que soltar sobre una celda
-    // de carpeta). Solo se dibuja durante el arrastre, asi no roba clicks ni
-    // crece el area desplazable: la zona cubre lo que sobra hasta abajo.
-    if (const ImGuiPayload* dragPayload = ImGui::GetDragDropPayload()) {
-        if (strcmp(dragPayload->DataType, "ARCHIVO_PATH") == 0) {
-            const float alturaZona = ImGui::GetContentRegionAvail().y;
-            if (alturaZona >= 24.0f) {
-                ImGui::InvisibleButton(
-                    "zonaDropArchivos",
-                    ImVec2(ImGui::GetContentRegionAvail().x, alturaZona));
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(ctrlOCmd()
-                        ? "Copiar en la carpeta actual"
-                        : "Mover a la carpeta actual  (Ctrl = copiar)");
-                if (ImGui::BeginDragDropTarget()) {
-                    if (const ImGuiPayload* aceptado =
-                            ImGui::AcceptDragDropPayload("ARCHIVO_PATH")) {
-                        const char* origen =
-                            static_cast<const char*>(aceptado->Data);
-                        std::string origenCarpeta;
-                        if (origen &&
-                            soltarEnCarpeta(fileManager, eventoArchivos_,
-                                            origen, destFolder, ctrlOCmd(),
-                                            &origenCarpeta)) {
-                            // Invalidar cache de la carpeta destino (la visible)
-                            invalidarCache();
-                            // Invalidar cache de la carpeta origen si es distinta
-                            if (!origenCarpeta.empty() && origenCarpeta != cacheCarpeta) {
-                                cacheCarpeta.clear();
-                                cacheMtime = std::filesystem::file_time_type{};
-                            }
-                        }
-                    }
-                    ImGui::EndDragDropTarget();
-                }
-            }
-        }
-    }
-}
-
-void ContentFolderInterface::endGUI() { ImGui::End(); }
-
-void ContentFolderInterface::printGUI() {
-    FileSelection* sel = fileManager->getSelection();
-    // Guard: sel puede ser nullptr si fileManager no esta inicializado
-    if (!sel) return;
-
-    // Refrescar arbol ANTES de initGUI() si contadorCambios ha cambiado.
-    // initGUI() dereferencia carpetaActual (en la barra de menu), y si el
-    // arbol se reconstruyo en otro panel (TreeFilesInterface) o por cambio
-    // externo, carpetaActual puede ser un puntero colgante. FileManager::refrescar()
-    // re-resuelve carpetaActual desde rutaVisible de forma segura.
-    if (sel->contadorCambios != ultimoContadorVisto || fileManager->huboCambiosExternos()) {
-        fileManager->refrescar();
-        ultimoContadorVisto = sel->contadorCambios;
-    }
-
-    const bool hayCarpeta = sel->carpetaActual != nullptr;
-    // La ventana SIEMPRE existe en g.Windows (initGUI/endGUI cada frame)
-    // para que ImGui pueda re-aplicar su DockId al restaurar el ini.
-    // El contenido solo se dibuja si hay carpeta o stateGUI (visibilidad).
-    initGUI();
-    if (stateGUI || hayCarpeta) {
-        stateGUI = true;
-        contentGUI();
-    }
-    endGUI();
 }

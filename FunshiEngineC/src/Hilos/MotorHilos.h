@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -76,6 +76,13 @@ public:
     std::size_t tareasEjecutadas() const noexcept;
     std::size_t tareasFallidas() const noexcept;
     bool cerrado() const noexcept;
+
+    // Pool compartido del proceso para tareas en segundo plano no bloqueantes
+    // (decodificacion CPU, sondeo de herramientas, consultas adb, I/O auxiliar).
+    // Debe apagarse explicitamente antes de cerrar el proceso con
+    // apagarCompartido().
+    static MotorHilos& compartido();
+    static void apagarCompartido();
 
 private:
     mutable std::mutex mutex_;

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -45,7 +45,7 @@ inline std::vector<std::string> candidatas(const std::string& raizDatos,
     if (!raizDatos.empty()) agregar(std::filesystem::path(raizDatos));
     if (!dirEjecutable.empty()) agregar(std::filesystem::path(dirEjecutable));
     if (!dirTemp.empty())
-        agregar(std::filesystem::path(dirTemp) / "FunshiEngineC");
+        agregar(std::filesystem::path(dirTemp) / "FunshiEngineGL");
     return rutas;
 }
 

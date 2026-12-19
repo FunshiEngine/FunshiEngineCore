@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,13 +26,19 @@
 #include <utility>
 #include <vector>
 #include "../ObjetosGUI/SettingsObjectInterface.h"
+#include "../EspaciosTrabajo/EspacioTrabajo.h"
 #include "../../Events/EditorEventBus.h"
 #include "../Export/ExportDialog.h"
+#include "../../Scenes/Editor/OperacionGizmo.h"
+#include "../../Scenes/Editor/ModoViewport.h"
+#include "../../Configuracion/AtajosTecladoEditor.h"
 #include <imgui.h>
 
 using namespace std;
 
 class IconosGUI;
+
+class PanelEscenas;
 
 class SceneMenuBarInterface : public GeneralUserInterface {
 public:
@@ -44,6 +50,23 @@ public:
         Terminar
     };
 
+    // Lo que hacen los menus Editar y Objeto. Las acciones viven en el input
+    // y en la escena (las mismas que los atajos y el menu del viewport); la
+    // barra solo las llama.
+    struct AccionesEditor {
+        std::function<void()> deshacer;
+        std::function<void()> rehacer;
+        std::function<void()> seleccionarTodo;
+        std::function<void()> eliminarSeleccion;
+        std::function<void()> nuevoObjeto;
+        std::function<void()> nuevaCamara;
+        std::function<bool()> puedeDeshacer;
+        std::function<bool()> puedeRehacer;
+        std::function<bool()> haySeleccion;
+        // Mapa de atajos vigente, para mostrar la tecla al lado de cada accion.
+        std::function<const MapaAtajosEditor*()> atajos;
+    };
+
 protected:
     bool* toggleBool = nullptr;
     bool* pausada_ = nullptr;
@@ -52,6 +75,7 @@ protected:
     std::function<void(AccionSimulacion)> accionSimulacion_;
     IconosGUI* iconosGUI_ = nullptr;
     EditorEventBus* busEditor = nullptr;
+    PanelEscenas* panelEscenas_ = nullptr;
     std::map<std::string, bool> ventanas_;
     // Paneles que aportan los mods cargados: clave de la ventana y etiqueta
     // visible en el menu. La lista cambia con los mods que se cargan, asi que
@@ -60,6 +84,34 @@ protected:
     std::unique_ptr<ExportDialog> exportDialog_;
     bool mostrarExportDialog_ = false;
     std::string proyectoActual_;
+    std::function<OperacionGizmo()> leerOperacion_;
+    std::function<void(OperacionGizmo)> fijarOperacion_;
+    std::function<ModoViewport()> leerModoViewport_;
+    std::function<void(ModoViewport)> fijarModoViewport_;
+    std::function<void()> mostrarRegistro_;
+    AccionesEditor acciones_;
+    bool abrirAtajos_ = false;
+    bool abrirAcercaDe_ = false;
+    bool dosD_ = false;
+    EspacioTrabajoEditor espacioActivo_ = EspacioTrabajoEditor::Escena;
+    std::function<void(EspacioTrabajoEditor)> onCambiarEspacio_;
+
+    // Las tres franjas fijas del editor: la barra de menu de la ventana, la
+    // barra de herramientas debajo y la barra de estado abajo de todo.
+    void dibujarMenus();
+    void dibujarHerramientas();
+    void dibujarBotonesSimulacion(float alto);
+    void dibujarEspaciosTrabajo();
+    void dibujarBarraEstado();
+    void abrirRegistro();
+    void dibujarMenuEditar();
+    void dibujarMenuObjeto();
+    void dibujarMenuAyuda();
+    void dibujarVentanasAyuda();
+    std::string textoAtajo(AccionEditor accion) const;
+    // Icono de GUI-Image (ruta relativa a esa carpeta); invalido sin iconos.
+    ImTextureID icono(const char* ruta) const;
+    void publicarVentana(const char* nombre, bool abierta);
 
 public:
     SceneMenuBarInterface(bool stateGUI);
@@ -71,11 +123,39 @@ public:
         std::function<void(AccionSimulacion)> accion);
     void setIconosGUI(IconosGUI* iconos) noexcept;
     void setGizmoGlobal(bool* target);
+    // Herramienta del gizmo (mover, rotar, escalar) que muestra y cambia la
+    // barra de herramientas; la escena es la duena del valor.
+    void setOperacionGizmo(std::function<OperacionGizmo()> leer,
+                           std::function<void(OperacionGizmo)> fijar);
+    void setModoViewport(std::function<ModoViewport()> leer,
+                         std::function<void(ModoViewport)> fijar) {
+        leerModoViewport_ = std::move(leer);
+        fijarModoViewport_ = std::move(fijar);
+    }
+    // Elige la pestana del registro en la Consola (clic en la barra de estado).
+    void setMostrarRegistro(std::function<void()> mostrar) {
+        mostrarRegistro_ = std::move(mostrar);
+    }
+    void setAccionesEditor(AccionesEditor acciones) {
+        acciones_ = std::move(acciones);
+    }
     void setEditorEventBus(EditorEventBus* bus);
+    // Ventana Escenas: el menu Archivo la usa para abrir y crear escenas.
+    void setPanelEscenas(PanelEscenas* panel) { panelEscenas_ = panel; }
+    // Dimension del proyecto abierto, que la barra de menu muestra junto a su
+    // nombre ("Demo · 3D").
+    void setDimensionProyecto(bool dosD) noexcept;
     void setVentanas(const std::map<std::string, bool>& estados);
     void setPanelesMods(
         const std::vector<std::pair<std::string, std::string>>& paneles);
     void setProyectoActual(const std::string& proyecto);
+    void setEspacioActivo(EspacioTrabajoEditor espacio) noexcept {
+        espacioActivo_ = espacio;
+    }
+    void setOnCambiarEspacio(std::function<void(EspacioTrabajoEditor)> cb) {
+        onCambiarEspacio_ = std::move(cb);
+    }
+    void printGUIFijaArriba(float x, float y, float ancho, float alto);
 
     // Proyecto activo que la barra refleja (lo usa el dialogo de exportacion
     // para saber que proyecto exportar).
@@ -84,9 +164,10 @@ public:
     }
 
     // Abre el dialogo de exportacion (lo crea si no existe). El dialogo
-    // nasce con el proyecto activo: sin el, la exportacion no se puede
+    // nace con el proyecto activo: sin el, la exportacion no se puede
     // lanzar.
     void abrirDialogoExportacion();
+    void abrirDialogoExportacionAndroid(bool desplegarEnDispositivo);
 
     // Dialogo de exportacion abierto (nullptr si todavia no se abrio). Permite
     // consultar su estado (proyecto, fase) sin depender del ImGui.

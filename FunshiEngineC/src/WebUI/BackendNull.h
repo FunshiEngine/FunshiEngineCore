@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -31,6 +31,13 @@
 class BackendNullWebUI : public IWebUIBackend {
 public:
     const char* nombre() const override { return "null"; }
+
+    // Sin motor web: no hay subproceso, no se arranca nada, no hay bucle que
+    // bombear y no hay motor web que apagar.
+    int ejecutarSubproceso(int, char**) override { return -1; }
+    bool inicializar(int, char**) override { return true; }
+    void bombear() override {}
+    void apagar() override {}
 
     bool cargar(VistaWebUI& vista, const std::string& rutaHtml, int ancho,
                 int alto, std::string& error) override {

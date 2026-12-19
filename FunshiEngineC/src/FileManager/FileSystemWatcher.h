@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -56,6 +56,7 @@ public:
     // Vacía los eventos pendientes del fd (aplicando vigilancia a carpetas
     // recien creadas) y devuelve true si hubo cambios; consume la marca.
     bool huboCambiosYConsumir();
+    bool tieneVigilanciaNativa() const noexcept { return fd_ >= 0; }
 
 private:
     void aplicarVigilanciaRecursiva();

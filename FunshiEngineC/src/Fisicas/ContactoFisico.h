@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -31,6 +31,10 @@ struct EventoContacto {
     Collider* colliderA = nullptr;
     Collider* colliderB = nullptr;
     TipoContacto tipo = TipoContacto::Inicio;
+    float punto[3] = {0.0f, 0.0f, 0.0f};
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    float impulso = 0.0f;
+    bool esSensor = false;
 };
 
 #endif

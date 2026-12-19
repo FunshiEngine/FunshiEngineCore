@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,36 +16,19 @@
 
     SPDX-License-Identifier: Apache-2.0
 */
-#include "SceneObjectTree.h"
-#include "JerarquiaArbol.h"
+#include "SceneObjectTreeDetalle.h"
+#include "../../Scenes/Editor/SeleccionMultiple.h"
+#include "../../Localizacion/Localizacion.h"
+#include "../Tema/Escala.h"
+#include "../Widgets/Widgets.h"
+#include "../Widgets/Busqueda.h"
+#include "IconoObjeto.h"
+#include "../../Herramientas/IconosGUI/CatalogoIconos.h"
 
-#include "../../Objetos/GameObject.h"
-#include "../../Scenes/EditorController.h"
-#include "../../Scenes/SceneRegistry.h"
-#include "../../Comandos/BorrarObjetoComando.h"
-#include "../../Comandos/ReparentarComando.h"
-#include "../../Comandos/DuplicarObjetoComando.h"
-#include "../../Comandos/GestorComandos.h"
-#include "../../Objetos/Prefab.h"
-#include "../../Objetos/PrefabLibrary.h"
-#include "../../Events/EventBus.h"
-#include "../../Herramientas/TypeUtils.h"
-#include "../../Herramientas/IconosGUI/IconosGUI.h"
-#include <cstring>
-#include <filesystem>
-#include <imgui.h>
-#include <typeinfo>
+#include <algorithm>
+#include <functional>
 
-namespace {
-
-bool esArchivoPrefab(const char* ruta) {
-    std::string extension = std::filesystem::path(ruta).extension().string();
-    for (char& c : extension)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return extension == ".prefab";
-}
-
-}  // namespace
+using Localizacion::Texto;
 
 SceneObjectTree::~SceneObjectTree() { unbind(); }
 
@@ -55,34 +38,59 @@ void SceneObjectTree::unbind() {
 }
 
 void SceneObjectTree::bindScene(SceneRegistry* value, EditorController* controller,
-                                EventBus* bus) {
+                                EventBus* bus, bool preservarEstado) {
     unbind();
     scene = value;
     editor = controller;
     events = bus;
-    resetState();
+    resetState(!preservarEstado);
+    if (preservarEstado) sincronizarAperturaImGui_ = true;
     if (events) {
         // Mantener el estado interno coherente con la vida de los objetos.
         eventSubscription = events->subscribe([this](const SceneEvent& event) {
+            auto coincide = [&](const GameObject* ptr) noexcept {
+                return ptr != nullptr && ptr->getHandle() == event.object;
+            };
             if (event.type == SceneEventType::ObjectDeleted) {
-                if (event.object)
-                    openNodes.erase(static_cast<const void*>(event.object));
-                if (renombrando == event.object) renombrando = nullptr;
-                if (objetoSeleccionPendiente == event.object)
+                if (event.objectId >= 0) openNodeIds_.erase(event.objectId);
+                if (coincide(renombrando)) renombrando = nullptr;
+                if (coincide(objetoSeleccionPendiente))
                     objetoSeleccionPendiente = nullptr;
-                if (objetoBajoMouseAlSoltar_ == event.object)
+                if (coincide(objetoBajoMouseAlSoltar_))
                     objetoBajoMouseAlSoltar_ = nullptr;
-                // El portapapeles observa: si se borra afuera, se invalida.
-                if (objetoCopiado == event.object) {
+                if (coincide(anclaSeleccion_)) anclaSeleccion_ = nullptr;
+                if (coincide(objetoAEliminar)) objetoAEliminar = nullptr;
+                if (coincide(objetoAReParentar)) objetoAReParentar = nullptr;
+                if (coincide(objetoPadreNuevo)) objetoPadreNuevo = nullptr;
+                if (coincide(objetoDestinoArchivo_))
+                    objetoDestinoArchivo_ = nullptr;
+                if (coincide(padreCreacionPendiente_))
+                    padreCreacionPendiente_ = nullptr;
+                if (coincide(objetoADesanidar)) objetoADesanidar = nullptr;
+                if (coincide(objetoEnDialogo)) {
+                    objetoEnDialogo = nullptr;
+                    dialogoActivo = DialogoTipo::Ninguno;
+                }
+                if (coincide(objetoCopiado)) {
                     objetoCopiado = nullptr;
                     cortePendiente = false;
                 }
-                if (objetoAPegar == event.object) {
+                if (coincide(objetoAPegar) || coincide(padreDePegado)) {
                     objetoAPegar = nullptr;
                     padreDePegado = nullptr;
                 }
+                if (coincide(objetoDestinoComponente_) ||
+                    (event.objectId >= 0 &&
+                     event.objectId == origenObjetoComponente_)) {
+                    origenObjetoComponente_ = -1;
+                    componenteSoltado_ = nullptr;
+                    objetoDestinoComponente_ = nullptr;
+                }
             } else if (event.type == SceneEventType::SceneCleared) {
-                resetState();
+                // Limpiar solo punteros transitorios: conservar openNodeIds_ para
+                // que el arbol no se cierre al terminar una simulacion o recargar.
+                resetState(false);
+                sincronizarAperturaImGui_ = true;
             }
         });
     }
@@ -90,11 +98,66 @@ void SceneObjectTree::bindScene(SceneRegistry* value, EditorController* controll
 
 void SceneObjectTree::setIconosGUI(IconosGUI* iconos) { iconosGUI = iconos; }
 
-void SceneObjectTree::resetState() {
-    openNodes.clear();
+void SceneObjectTree::setResolutorIconos(const CatalogoIconos* resolutor) {
+    resolutorIconos_ = resolutor;
+}
+
+void SceneObjectTree::setFiltro(const char* filtro) {
+    filtro_ = Busqueda::filtroVacio(filtro) ? std::string() : std::string(filtro);
+}
+
+ImTextureID SceneObjectTree::iconoDe(GameObject* object) const {
+    if (!object) return ImTextureID_Invalid;
+    const std::string tipo = IconoObjeto::tipoParaIcono(
+        [object](const std::string& nombre) { return object->hasComponent(nombre); });
+    ImTextureID icono = ImTextureID_Invalid;
+    if (resolutorIconos_)
+        icono = resolutorIconos_->iconoPara(tipo.empty() ? std::string("Color") : tipo);
+    if (icono == ImTextureID_Invalid && iconosGUI) icono = iconosGUI->getIconoGameObject();
+    return icono;
+}
+
+// Recorre el arbol una vez por cuadro: anota que objetos tienen hijos y, con
+// el buscador escrito, cuales se ven (los que coinciden y sus padres).
+void SceneObjectTree::prepararFiltro() {
+    visibles_.clear();
+    conHijos_.clear();
+    sinResultados_ = false;
+    auto* tree = scene ? scene->getEntitysTree() : nullptr;
+    if (!tree || tree->isEmpty()) return;
+    const bool filtrando = !filtro_.empty();
+    bool algunaCoincidencia = false;
+    // Devuelve true si el nodo o alguno de sus descendientes coincide.
+    std::function<bool(Position<GameObject*>*)> visitar = [&](Position<GameObject*>* pos) {
+        auto* nodo = (TNodo<GameObject*>*)pos;
+        GameObject* objeto = nodo->getElement();
+        bool hijoVisible = false;
+        if (!nodo->getChilds()->isEmpty()) {
+            if (objeto) conHijos_.insert(objeto);
+            TreeIG::forEachChild(nodo, [&](Position<GameObject*>* hijo) {
+                hijoVisible = visitar(hijo) || hijoVisible;
+            });
+        }
+        if (!objeto || !filtrando) return false;
+        const bool coincide = Busqueda::coincide(objeto->inputName, filtro_.c_str());
+        if (coincide) algunaCoincidencia = true;
+        if (coincide || hijoVisible) visibles_.insert(objeto);
+        return coincide || hijoVisible;
+    };
+    TreeIG::forEachChild((TNodo<GameObject*>*)tree->rootOfTree(),
+                         [&](Position<GameObject*>* hijo) { visitar(hijo); });
+    sinResultados_ = filtrando && !algunaCoincidencia;
+}
+
+void SceneObjectTree::resetState(bool limpiarNodosAbiertos) {
+    if (limpiarNodosAbiertos) openNodeIds_.clear();
     renombrando = nullptr;
     objetoSeleccionPendiente = nullptr;
     objetoBajoMouseAlSoltar_ = nullptr;
+    anclaSeleccion_ = nullptr;
+    seleccionConShiftPendiente_ = false;
+    seleccionConCtrlPendiente_ = false;
+    ordenVisible_.clear();
     objetoAEliminar = nullptr;
     objetoAReParentar = nullptr;
     objetoPadreNuevo = nullptr;
@@ -103,6 +166,12 @@ void SceneObjectTree::resetState() {
     cortePendiente = false;
     objetoAPegar = nullptr;
     padreDePegado = nullptr;
+    origenObjetoComponente_ = -1;
+    componenteSoltado_ = nullptr;
+    objetoDestinoComponente_ = nullptr;
+    padreCreacionPendiente_ = nullptr;
+    crearSimplePendiente_ = false;
+    crearUiPendiente_ = false;
 }
 
 void SceneObjectTree::draw() {
@@ -110,11 +179,29 @@ void SceneObjectTree::draw() {
     auto* tree = scene->getEntitysTree();
     if (!tree || tree->isEmpty()) return;
     objetoBajoMouseAlSoltar_ = nullptr;
+    ordenVisible_.clear();
+    prepararFiltro();
+    izquierdaFilas_ = ImGui::GetCursorScreenPos().x;
+    dibujarFilaEscena();
+    if (sinResultados_) {
+        ImGui::TextDisabled("%s", Localizacion::tr(Texto::SinResultados));
+    }
+    // Filas compactas con sangria de 16 px por nivel, como en el Inspector.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(ImGui::GetStyle().ItemSpacing.x, Ui::px(1.0f)));
     // El recorrido generico gestiona PushID, colapso y recursion.
-    TreeIG::drawTree(tree, tree->rootOfTree(), openNodes,
-                     [this](GameObject* element, bool wasOpen) {
-                         return drawRow(element, wasOpen);
-                     });
+    // Los nodos abiertos se guardan por ID estable del GameObject: el arbol
+    // no se colapsa al restaurar el snapshot de la simulacion.
+    TreeIG::drawTreeKeyed(
+        tree, tree->rootOfTree(), openNodeIds_,
+        [this](GameObject* element, bool wasOpen) {
+            return drawRow(element, wasOpen);
+        },
+        [](GameObject* element) -> int {
+            return element ? element->getId() : -1;
+        });
+    sincronizarAperturaImGui_ = false;
+    ImGui::PopStyleVar();
     if (objetoSeleccionPendiente) {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         const float deltaX = mouse.x - posicionInicioSeleccion.x;
@@ -124,9 +211,31 @@ void SceneObjectTree::draw() {
             umbralArrastre * umbralArrastre) {
             objetoSeleccionPendiente = nullptr;
         } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-            if (objetoBajoMouseAlSoltar_ == objetoSeleccionPendiente && editor)
-                editor->selectObject(objetoSeleccionPendiente);
+            if (objetoBajoMouseAlSoltar_ == objetoSeleccionPendiente && editor) {
+                if (seleccionConShiftPendiente_) {
+                    GameObject* ancla =
+                        (anclaSeleccion_ && scene && scene->contains(anclaSeleccion_))
+                            ? anclaSeleccion_
+                            : editor->getSelectedObject();
+                    auto rango = SeleccionMultiple::calcularRango(
+                        ordenVisible_, ancla, objetoSeleccionPendiente);
+                    if (!rango.empty()) {
+                        editor->seleccionarLista(rango, objetoSeleccionPendiente);
+                    } else {
+                        editor->agregarASeleccion(objetoSeleccionPendiente);
+                    }
+                    if (!anclaSeleccion_) anclaSeleccion_ = objetoSeleccionPendiente;
+                } else if (seleccionConCtrlPendiente_) {
+                    editor->alternarSeleccion(objetoSeleccionPendiente);
+                    anclaSeleccion_ = objetoSeleccionPendiente;
+                } else {
+                    editor->selectObject(objetoSeleccionPendiente);
+                    anclaSeleccion_ = objetoSeleccionPendiente;
+                }
+            }
             objetoSeleccionPendiente = nullptr;
+            seleccionConShiftPendiente_ = false;
+            seleccionConCtrlPendiente_ = false;
         }
     }
     applyDeferredOperations();
@@ -144,14 +253,81 @@ void SceneObjectTree::draw() {
     dibujarDialogosModales();
 }
 
+std::string SceneObjectTree::nombreEscenaVisible() const {
+    std::string nombre = nombreEscena_ ? nombreEscena_() : std::string();
+    if (nombre.empty() && scene && scene->getRoot())
+        nombre = scene->getRoot()->inputName;
+    return nombre;
+}
+
+void SceneObjectTree::dibujarFilaEscena() {
+    GameObject* raiz = scene ? scene->getRoot() : nullptr;
+    if (!raiz) return;
+
+    const std::string nombre = nombreEscenaVisible();
+    const bool seleccionada = editor && editor->getSelectedObject() == raiz;
+    ImGui::PushID("##FilaEscena");
+    if (iconosGUI && iconosGUI->getIconoEscena() != ImTextureID_Invalid) {
+        ImGui::Image(iconosGUI->getIconoEscena(), Ui::px(22, 22));
+        ImGui::SameLine();
+    }
+    const std::string etiqueta = nombre + "###FilaEscena";
+    if (ImGui::Selectable(etiqueta.c_str(), seleccionada) && editor)
+        editor->selectObject(raiz);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && editor)
+        editor->selectObject(raiz);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", Localizacion::tr(Texto::RaizEscenaAyuda));
+
+    if (ImGui::BeginPopupContextItem("MenuEscena")) {
+        ImGui::Text("%s", nombre.c_str());
+        ImGui::Separator();
+        if (ImGui::MenuItem(Localizacion::etiqueta(Texto::NuevoObjetoSimple).c_str())) {
+            padreCreacionPendiente_ = raiz;
+            crearSimplePendiente_ = true;
+            crearUiPendiente_ = false;
+        }
+        MenuCrearInterfaz::ElementoUI elementoUi = MenuCrearInterfaz::ElementoUI::Canvas;
+        if (MenuCrearInterfaz::dibujarDiferido(elementoUi)) {
+            padreCreacionPendiente_ = raiz;
+            crearSimplePendiente_ = false;
+            crearUiPendiente_ = true;
+            elementoUiPendiente_ = elementoUi;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(Localizacion::etiqueta(Texto::VerPropiedadesEscena).c_str()) &&
+            editor)
+            editor->selectObject(raiz);
+        if (ImGui::MenuItem(Localizacion::etiqueta(Texto::VaciarEscena).c_str())) {
+            dialogoActivo = DialogoTipo::VaciarEscena;
+            objetoEnDialogo = raiz;
+            dialogoRecienAbierto = true;
+        }
+        ImGui::EndPopup();
+    }
+
+    // Soltar un objeto sobre la escena lo lleva al nivel superior.
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ENTITY_NODE")) {
+            GameObject* arrastrado = nullptr;
+            std::memcpy(&arrastrado, payload->Data, sizeof(arrastrado));
+            if (arrastrado && arrastrado != raiz &&
+                arrastrado->getParentEntity() != raiz) {
+                objetoAReParentar = arrastrado;
+                objetoPadreNuevo = raiz;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::PopID();
+    ImGui::Separator();
+}
+
 TreeIG::RowResult SceneObjectTree::drawRow(GameObject* object, bool wasOpen) {
     if (!object) return {};
 
     std::string etiqueta = object->inputName;
     if (etiqueta.empty()) etiqueta = demangle(typeid(*object).name());
-
-    // Mostrar ID a la izquierda del nombre: "123 Nombre"
-    std::string labelConID = std::to_string(object->getId()) + " " + etiqueta;
 
     if (renombrando == object) {
         // Renombrado en linea (doble click o menu Renombrar): Enter commitea,
@@ -165,26 +341,56 @@ TreeIG::RowResult SceneObjectTree::drawRow(GameObject* object, bool wasOpen) {
         if (commit || cancelado || ImGui::IsItemDeactivatedAfterEdit()) {
             renombrando = nullptr;
             if (commit && events)
-                events->publish({SceneEventType::ComponentChanged, object,
-                                 nullptr});
+                events->publish({SceneEventType::ComponentChanged,
+                                 object ? object->getHandle() : ObjetoHandle{},
+                                 ObjetoHandle{},
+                                 object ? object->getId() : -1});
         }
         return {};
     }
 
-    if (iconosGUI && iconosGUI->getIconoGameObject() != ImTextureID_Invalid) {
-        ImGui::Image(iconosGUI->getIconoGameObject(), ImVec2(22, 22));
-        ImGui::SameLine();
-    }
+    const bool filtrando = !filtro_.empty();
+    if (filtrando && visibles_.count(object) == 0) return {};
+    ordenVisible_.push_back(object);
 
-    const bool selected = editor && editor->getSelectedObject() == object;
-    ImGuiTreeNodeFlags nodeFlags =
-        ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
-    if (selected) nodeFlags |= ImGuiTreeNodeFlags_Selected;
-    if (wasOpen) nodeFlags |= ImGuiTreeNodeFlags_DefaultOpen;
+    // Fila propia: fondo de seleccion, flecha del TreeNode e icono chico con
+    // el nombre. El TreeNode sigue siendo el item (clic, flecha, arrastre y
+    // menu contextual), pero sin texto ni fondo propios.
+    const bool selected = editor && editor->estaSeleccionado(object);
+    const bool tieneHijos = conHijos_.count(object) != 0;
+    const float alto = Widgets::altoFila();
+    const ImVec2 inicio = ImGui::GetCursorScreenPos();
+    const float derecha = inicio.x + ImGui::GetContentRegionAvail().x;
+    const ImVec2 minimo(std::min(izquierdaFilas_, inicio.x), inicio.y);
+    const ImVec2 maximo(derecha, inicio.y + alto);
+    const bool encima = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                        ImGui::IsMouseHoveringRect(minimo, maximo);
+    Widgets::fondoFila(minimo, maximo, selected, encima);
 
-    const bool nodeOpen = ImGui::TreeNodeEx(labelConID.c_str(), nodeFlags, "%s",
-                                            labelConID.c_str());
-    const bool toggled = ImGui::IsItemToggledOpen();
+    ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_OpenOnArrow |
+                                   ImGuiTreeNodeFlags_SpanAvailWidth |
+                                   ImGuiTreeNodeFlags_FramePadding;
+    if (!tieneHijos) nodeFlags |= ImGuiTreeNodeFlags_Leaf;
+    // Con el buscador escrito, los padres de lo encontrado quedan abiertos.
+    const bool forzarAbierto = filtrando && tieneHijos;
+    ImGui::SetNextItemOpen(forzarAbierto || wasOpen, ImGuiCond_Always);
+
+    const ImVec4 nada(0.0f, 0.0f, 0.0f, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_Header, nada);
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, nada);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, nada);
+    const float relleno = Ui::px(4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(relleno, std::max(0.0f, (alto - ImGui::GetFontSize()) * 0.5f)));
+    const bool nodeOpen = ImGui::TreeNodeEx("##fila", nodeFlags);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+    const bool toggled = !forzarAbierto && ImGui::IsItemToggledOpen();
+
+    // El ID va a la derecha, en gris, como la cantidad de las carpetas.
+    const std::string id = std::to_string(object->getId());
+    Widgets::contenidoFila(ImVec2(inicio.x + ImGui::GetFontSize() + relleno * 2.0f, inicio.y), alto,
+                           iconoDe(object), etiqueta.c_str(), id.c_str(), derecha);
 
     // Doble click izquierdo -> iniciar renombrado inline
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && editor) {
@@ -197,25 +403,42 @@ TreeIG::RowResult SceneObjectTree::drawRow(GameObject* object, bool wasOpen) {
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         objetoSeleccionPendiente = object;
         posicionInicioSeleccion = ImGui::GetIO().MousePos;
+        seleccionConShiftPendiente_ = ImGui::GetIO().KeyShift;
+        seleccionConCtrlPendiente_ = ImGui::GetIO().KeyCtrl;
     }
     if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
         objetoBajoMouseAlSoltar_ = object;
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && editor)
-        editor->selectObject(object);
-    if (hovered)
-        ImGui::SetTooltip("ID: %d", object->getId());
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && editor) {
+        if (!editor->estaSeleccionado(object)) {
+            editor->selectObject(object);
+            anclaSeleccion_ = object;
+        }
+    }
 
-// Menu contextual con 5 opciones: Cambiar ID, Renombrar, Desanidar a raiz, Crear Prefab, Eliminar
+// Menu contextual del objeto: crear hijos anidados + Cambiar ID, Renombrar, Desanidar a raiz, Crear Prefab, Eliminar
         if (ImGui::BeginPopupContextItem("MenuObjeto")) {
             ImGui::Text("%s", etiqueta.c_str());
             ImGui::Separator();
-            if (ImGui::MenuItem("Cambiar ID")) {
+            if (ImGui::MenuItem(Localizacion::etiqueta(Texto::NuevoObjetoSimple).c_str())) {
+                padreCreacionPendiente_ = object;
+                crearSimplePendiente_ = true;
+                crearUiPendiente_ = false;
+            }
+            MenuCrearInterfaz::ElementoUI elementoUi = MenuCrearInterfaz::ElementoUI::Canvas;
+            if (MenuCrearInterfaz::dibujarDiferido(elementoUi)) {
+                padreCreacionPendiente_ = object;
+                crearSimplePendiente_ = false;
+                crearUiPendiente_ = true;
+                elementoUiPendiente_ = elementoUi;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem(Localizacion::etiqueta(Texto::CambiarID).c_str())) {
                 dialogoActivo = DialogoTipo::CambiarID;
                 objetoEnDialogo = object;
                 std::snprintf(bufferDialogo, sizeof(bufferDialogo), "%d", object->getId());
                 dialogoRecienAbierto = true;
             }
-            if (ImGui::MenuItem("Renombrar")) {
+            if (ImGui::MenuItem(Localizacion::etiqueta(Texto::Renombrar).c_str())) {
                 dialogoActivo = DialogoTipo::Renombrar;
                 objetoEnDialogo = object;
                 std::snprintf(bufferDialogo, sizeof(bufferDialogo), "%s", object->inputName);
@@ -224,19 +447,19 @@ TreeIG::RowResult SceneObjectTree::drawRow(GameObject* object, bool wasOpen) {
             // Desanidar a raiz: solo si cuelga de un padre intermedio (un hijo
             // directo de la raiz ya esta al nivel superior).
             if (esCandidatoADesanidar(object, scene ? scene->getRoot() : nullptr)) {
-                if (ImGui::MenuItem("Desanidar a raiz")) {
+                if (ImGui::MenuItem(Localizacion::etiqueta(Texto::DesanidarARaiz).c_str())) {
                     // Diferido: mutar el arbol tras el recorrido para no invalidar
                     // iteradores (patron igual que objetoAReParentar).
                     objetoADesanidar = object;
                 }
             }
-            if (ImGui::MenuItem("Crear Prefab")) {
+            if (ImGui::MenuItem(Localizacion::etiqueta(Texto::CrearPrefab).c_str())) {
                 dialogoActivo = DialogoTipo::CrearPrefab;
                 objetoEnDialogo = object;
                 std::snprintf(bufferDialogo, sizeof(bufferDialogo), "%s", object->inputName);
                 dialogoRecienAbierto = true;
             }
-            if (ImGui::MenuItem("Eliminar")) {
+            if (ImGui::MenuItem(Localizacion::etiqueta(Texto::Eliminar).c_str())) {
                 dialogoActivo = DialogoTipo::Eliminar;
                 objetoEnDialogo = object;
                 dialogoRecienAbierto = true;
@@ -249,7 +472,7 @@ TreeIG::RowResult SceneObjectTree::drawRow(GameObject* object, bool wasOpen) {
         GameObject* draggable = object;
         ImGui::SetDragDropPayload("ENTITY_NODE", &draggable,
                                   sizeof(draggable));
-        ImGui::Text("Moviendo %s", etiqueta.c_str());
+        ImGui::Text(Localizacion::tr(Texto::Moviendo), etiqueta.c_str());
         ImGui::EndDragDropSource();
     }
     if (ImGui::BeginDragDropTarget()) {
@@ -263,282 +486,34 @@ TreeIG::RowResult SceneObjectTree::drawRow(GameObject* object, bool wasOpen) {
                 objetoPadreNuevo = object;
             }
         }
-        // Archivo .prefab soltado desde el explorador de contenido: se
-        // instancia en la raiz (no como hijo de la fila, para que el prefab
-        // conserve la jerarquia con la que se guardo).
-        const ImGuiPayload* archivo =
-            ImGui::AcceptDragDropPayload("PREFAB_ASSET");
-        if (!archivo) archivo = ImGui::AcceptDragDropPayload("ARCHIVO_PATH");
-        if (archivo) {
+        // Archivo soltado desde el explorador sobre la fila: se aplica a ese
+        // objeto (un prefab se instancia como hijo, un modelo/imagen/audio
+        // reemplaza o agrega el componente que corresponde).
+        if (const ImGuiPayload* archivo = ImGui::AcceptDragDropPayload("ARCHIVO_PATH")) {
             const char* rutaSoltada = static_cast<const char*>(archivo->Data);
-            if (rutaSoltada && *rutaSoltada && esArchivoPrefab(rutaSoltada))
-                instanciarPrefabDesdeRuta(rutaSoltada);
-            else if (rutaSoltada && *rutaSoltada)
-                std::cerr << "[SceneObjectTree] el archivo arrastrado no es "
-                             "un prefab: " << rutaSoltada << std::endl;
+            if (rutaSoltada && *rutaSoltada && editor) {
+                archivoSoltado_ = rutaSoltada;
+                objetoDestinoArchivo_ = object;
+            }
+        }
+        // Componente arrastrado desde el Inspector sobre la fila: se clona y
+        // asigna al objeto destino al terminar el recorrido del arbol.
+        if (const ImGuiPayload* compPayload =
+                ImGui::AcceptDragDropPayload(ArrastreComponente::kPayload)) {
+            if (compPayload->Data &&
+                compPayload->DataSize == sizeof(ArrastreComponente::Payload)) {
+                ArrastreComponente::Payload datos;
+                std::memcpy(&datos, compPayload->Data, sizeof(datos));
+                if (datos.componente && datos.origenObjetoId > 0 &&
+                    datos.origenObjetoId != object->getId()) {
+                    origenObjetoComponente_ = datos.origenObjetoId;
+                    componenteSoltado_ = datos.componente;
+                    objetoDestinoComponente_ = object;
+                }
+            }
         }
         ImGui::EndDragDropTarget();
     }
 
     return {nodeOpen, toggled};
-}
-
-bool SceneObjectTree::instanciarPrefabDesdeRuta(const char* ruta) {
-    if (!editor || !ruta || !*ruta) return false;
-    PrefabLibrary* biblioteca = editor->getPrefabLibrary();
-    if (!biblioteca) return false;
-    // Del archivo arrastrado se toma el nombre sin extension: es la clave con
-    // la que la biblioteca carga y cachea los prefabs (obtener() lo levanta
-    // del disco si no esta en cache, asi que alcanza con el nombre).
-    const std::string archivo =
-        std::filesystem::path(ruta).filename().string();
-    const std::string sufijo = ".prefab";
-    if (archivo.size() <= sufijo.size()) return false;
-    const std::string nombre = archivo.substr(0, archivo.size() - sufijo.size());
-    Prefab* prefab = biblioteca->obtener(nombre);
-    if (!prefab) {
-        std::cerr << "[SceneObjectTree] no se encontro el prefab '" << nombre
-                  << "': " << ruta << std::endl;
-        return false;
-    }
-    // La instancia nace en la raiz de la escena; el usuario la mueve donde
-    // quiera (el gizmo y el inspector la dejan a tiro al seleccionarla).
-    GameObject* instancia = prefab->instanciar(editor, nullptr);
-    if (!instancia) {
-        std::cerr << "[SceneObjectTree] no se pudo instanciar el prefab '"
-                  << nombre << "'" << std::endl;
-        return false;
-    }
-    editor->selectObject(instancia);
-    return true;
-}
-
-void SceneObjectTree::dibujarDialogosModales() {
-    if (dialogoActivo == DialogoTipo::Ninguno || !objetoEnDialogo) return;
-
-    // Dialogo Cambiar ID
-    if (dialogoActivo == DialogoTipo::CambiarID) {
-        if (dialogoRecienAbierto) {
-            ImGui::OpenPopup("DialogoCambiarID");
-            dialogoRecienAbierto = false;
-        }
-        if (ImGui::BeginPopupModal("DialogoCambiarID", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Nuevo ID para '%s':", objetoEnDialogo->inputName);
-            ImGui::InputText("##id", bufferDialogo, sizeof(bufferDialogo),
-                             ImGuiInputTextFlags_CharsDecimal);
-            ImGui::Separator();
-            if (ImGui::Button("Aceptar", ImVec2(120, 0))) {
-                int nuevoId = std::atoi(bufferDialogo);
-                const bool esRaiz = objetoEnDialogo->getParentEntity() == nullptr;
-                if (nuevoId > 0 || (esRaiz && nuevoId >= 0)) {
-                    objetoEnDialogo->setId(nuevoId);
-                    if (events)
-                        events->publish({SceneEventType::ComponentChanged,
-                                         objetoEnDialogo, nullptr});
-                }
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        }
-    }
-
-    // Dialogo Renombrar
-    if (dialogoActivo == DialogoTipo::Renombrar) {
-        if (dialogoRecienAbierto) {
-            ImGui::OpenPopup("DialogoRenombrar");
-        }
-        if (ImGui::BeginPopupModal("DialogoRenombrar", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize)) {
-            if (dialogoRecienAbierto) {
-                ImGui::SetKeyboardFocusHere();
-                dialogoRecienAbierto = false;
-            }
-            ImGui::Text("Nuevo nombre:");
-            bool enterPresionado = ImGui::InputText("##nombre", bufferDialogo, sizeof(bufferDialogo),
-                                                     ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::Separator();
-            bool confirmado = ImGui::Button("Aceptar", ImVec2(120, 0));
-            ImGui::SameLine();
-            bool cancelado = ImGui::Button("Cancelar", ImVec2(120, 0));
-            if (confirmado || cancelado || enterPresionado) {
-                if ((confirmado || enterPresionado) && bufferDialogo[0] != '\0') {
-                    std::snprintf(objetoEnDialogo->inputName,
-                                  sizeof(objetoEnDialogo->inputName), "%s",
-                                  bufferDialogo);
-                    if (events)
-                        events->publish({SceneEventType::ComponentChanged,
-                                         objetoEnDialogo, nullptr});
-                }
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        }
-    }
-
-    // Dialogo Eliminar
-    if (dialogoActivo == DialogoTipo::Eliminar) {
-        if (dialogoRecienAbierto) {
-            ImGui::OpenPopup("DialogoEliminar");
-            dialogoRecienAbierto = false;
-        }
-        if (ImGui::BeginPopupModal("DialogoEliminar", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Eliminar '%s' (ID: %d)?",
-                        objetoEnDialogo->inputName, objetoEnDialogo->getId());
-            ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f),
-                               "Esta accion no se puede deshacer.");
-            ImGui::Separator();
-            if (ImGui::Button("Eliminar", ImVec2(120, 0))) {
-                if (editor) editor->clearSelection();
-                renombrando = nullptr;
-                objetoAEliminar = objetoEnDialogo;
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        }
-    }
-
-    // Dialogo Crear Prefab
-    if (dialogoActivo == DialogoTipo::CrearPrefab) {
-        if (dialogoRecienAbierto) {
-            ImGui::OpenPopup("DialogoCrearPrefab");
-            dialogoRecienAbierto = false;
-        }
-        if (ImGui::BeginPopupModal("DialogoCrearPrefab", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Nombre del prefab:");
-            ImGui::InputText("##NombrePrefab", bufferDialogo, sizeof(bufferDialogo),
-                             ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::Separator();
-            if (ImGui::Button("Crear", ImVec2(120, 0))) {
-                if (bufferDialogo[0] != '\0' && editor && editor->getPrefabLibrary()) {
-                    editor->getPrefabLibrary()->crearPrefab(bufferDialogo, objetoEnDialogo, editor);
-                }
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
-                dialogoActivo = DialogoTipo::Ninguno;
-                objetoEnDialogo = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        }
-    }
-}
-
-void SceneObjectTree::applyDeferredOperations() {
-    GestorComandos* comandos =
-        editor ? editor->getGestorComandos() : nullptr;
-    if (objetoAReParentar && objetoPadreNuevo && editor && comandos)
-        comandos->ejecutar(std::make_unique<ReparentarComando>(
-            editor, objetoAReParentar, objetoPadreNuevo, scene));
-    objetoAReParentar = nullptr;
-    objetoPadreNuevo = nullptr;
-
-    if (objetoADesanidar) {
-        GameObject* raiz = scene ? scene->getRoot() : nullptr;
-        if (editor && comandos && raiz)
-            comandos->ejecutar(std::make_unique<ReparentarComando>(
-                editor, objetoADesanidar, raiz, scene));
-        objetoADesanidar = nullptr;
-    }
-
-    if (objetoAEliminar) {
-        GameObject* doomed = objetoAEliminar;
-        objetoAEliminar = nullptr;
-        openNodes.erase(static_cast<const void*>(doomed));
-        if (renombrando == doomed) renombrando = nullptr;
-        if (editor && comandos)
-            comandos->ejecutar(
-                std::make_unique<BorrarObjetoComando>(editor, doomed, scene));
-    }
-
-    if (objetoAPegar) {
-        GameObject* fuente = objetoAPegar;
-        objetoAPegar = nullptr;
-        GameObject* destino = padreDePegado;
-        padreDePegado = nullptr;
-        if (editor && scene && scene->contains(fuente)) {
-            if (!destino || !scene->contains(destino)) destino = nullptr;
-            // Pegar sobre si mismo o sobre un descendiente colgaria el
-            // duplicado de su propio subarbol: en ese caso va a la raiz.
-            if (destino && (destino == fuente || esDescendiente(destino, fuente)))
-                destino = nullptr;
-            // Sin tocar la seleccion: el clon no se selecciona para que el
-            // proximo Ctrl+V caiga en el mismo destino y nunca se anide.
-            // Por el gestor: Ctrl+Z deshace el pegado.
-            if (GestorComandos* comandos = editor->getGestorComandos())
-                comandos->ejecutar(std::make_unique<DuplicarObjetoComando>(
-                    editor, fuente, destino, scene));
-            // Cortar es mover: tras pegar se borra el original y se vacia.
-            // Tambien por el gestor: el corte completo se deshace en dos
-            // Ctrl+Z (borrado y duplicado).
-            if (cortePendiente) {
-                openNodes.erase(static_cast<const void*>(fuente));
-                if (renombrando == fuente) renombrando = nullptr;
-                if (GestorComandos* comandos = editor->getGestorComandos())
-                    comandos->ejecutar(std::make_unique<BorrarObjetoComando>(
-                        editor, fuente, scene));
-                objetoCopiado = nullptr;
-                cortePendiente = false;
-            }
-        }
-    }
-}
-
-bool SceneObjectTree::esDescendiente(GameObject* nodo, GameObject* ancestro) {
-    for (Entity* p = nodo ? nodo->getParentEntity() : nullptr; p;
-         p = p->getParentEntity()) {
-        if (p == ancestro) return true;
-    }
-    return false;
-}
-
-void SceneObjectTree::manejarAtajos() {
-    if (!editor || !scene) return;
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
-    // Con un campo de texto activo (renombrado), Ctrl+C/V son del texto.
-    if (ImGui::IsAnyItemActive()) return;
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C) ||
-        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_X)) {
-        GameObject* seleccionado = editor->getSelectedObject();
-        if (!seleccionado || seleccionado == scene->getRoot()) return;
-        objetoCopiado = seleccionado;
-        cortePendiente =
-            ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_X);
-    }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) {
-        if (!objetoCopiado || !scene->contains(objetoCopiado)) {
-            objetoCopiado = nullptr;
-            cortePendiente = false;
-            return;
-        }
-        // Pegar con un objeto seleccionado entra como su hijo; sin seleccion
-        // (clic en el vacio deselecciona) entra a la raiz. Diferido como el
-        // resto: mutar el arbol aca invalidaria el recorrido.
-        objetoAPegar = objetoCopiado;
-        padreDePegado = editor->getSelectedObject();
-    }
 }

@@ -46,9 +46,19 @@ file(GLOB_RECURSE HEADERS CONFIGURE_DEPENDS ${SRC_DIR}/*.h ${SRC_DIR}/*.hpp)
 # Funshi CLI. Estas bibliotecas no dependen de la GUI ni de la pila gráfica.
 list(REMOVE_ITEM SOURCES
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
+    ${SRC_DIR}/Configuracion/Proyecto/ArchivoProyecto.cpp
+    ${SRC_DIR}/Configuracion/Proyecto/ImportarProyecto.cpp
+    ${SRC_DIR}/Configuracion/Proyecto/RegistroProyectos.cpp
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
+    ${SRC_DIR}/Configuracion/UbicacionMotor.cpp
     ${SRC_DIR}/Diagnosticos/RegistroDiagnosticos.cpp
     ${SRC_DIR}/ExcepcionesCPP/RuntimeException.cpp)
+# Textos en varios idiomas (Localizacion): biblioteca pura que usa la
+# configuracion (migra el idioma guardado) y los menus. Se extrae de la GLOB
+# para que no se compila dos veces en funshi_engine y funshi_project_core.
+file(GLOB_RECURSE FUNSHI_LOCALIZACION_SOURCES CONFIGURE_DEPENDS
+    ${SRC_DIR}/Localizacion/*.cpp)
+list(REMOVE_ITEM SOURCES ${FUNSHI_LOCALIZACION_SOURCES})
 # El backend CEF exige C++20 (headers de CEF) y el motor compila en C++17, asi
 # que vive en su propia unidad/target (funshi_webui_cef) y no entra en la GLOB.
 list(REMOVE_ITEM SOURCES ${SRC_DIR}/WebUI/BackendCef.cpp)
@@ -64,12 +74,19 @@ endif()
 # stb_image (vendoriado en External/stb_image): decodificador de imagenes. Su
 # implementacion va en una unidad propia (fuera de src/) para que ningun modulo
 # del motor sea dueno de la libreria de terceros.
-list(APPEND SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/External/stb_image/stb_image_impl.cpp)
+add_library(funshi_localizacion STATIC ${FUNSHI_LOCALIZACION_SOURCES})
+target_include_directories(funshi_localizacion PUBLIC ${SRC_DIR})
+
 add_library(funshi_project_core STATIC
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
-    ${SRC_DIR}/Configuracion/ProjectPaths.cpp)
-target_include_directories(funshi_project_core PUBLIC ${SRC_DIR})
+    ${SRC_DIR}/Configuracion/Proyecto/ArchivoProyecto.cpp
+    ${SRC_DIR}/Configuracion/Proyecto/ImportarProyecto.cpp
+    ${SRC_DIR}/Configuracion/Proyecto/RegistroProyectos.cpp
+    ${SRC_DIR}/Configuracion/ProjectPaths.cpp
+    ${SRC_DIR}/Configuracion/UbicacionMotor.cpp)
+target_include_directories(funshi_project_core PUBLIC ${SRC_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/External)
+target_link_libraries(funshi_project_core PUBLIC funshi_localizacion)
 
 add_library(funshi_diagnostics_core STATIC
     ${SRC_DIR}/Diagnosticos/RegistroDiagnosticos.cpp
@@ -95,6 +112,35 @@ add_library(funshi_miniz STATIC
 target_include_directories(funshi_miniz PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/External)
 
+
+# ImGuiColorTextEdit: editor de texto embebido (fuera de src/).
+file(GLOB IMGUI_COLOR_TEXT_EDIT_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/ImGuiColorTextEdit/*.cpp)
+
+# --- Dependencias compartidas (submodulos) -----------------------------------
+# stb_image: decodificador de imagenes fuera de src/ para que ningun modulo del
+# motor sea dueno de la libreria de terceros.
+add_library(funshi_stb STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/stb_image/stb_image_impl.cpp)
+target_include_directories(funshi_stb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/External)
+
+# FunshiEngineAssets: formato .ftern y generador de terrenos. Mismo codigo que
+# usan la CLI y la herramienta FunshiAssets.
+if(NOT TARGET funshi_assets)
+    set(FUNSHI_ASSETS_BUNDLE_STB_IMPL OFF)
+    set(FUNSHI_ASSETS_BUILD_CLI OFF)
+    set(FUNSHI_ASSETS_BUILD_TESTS OFF)
+    add_subdirectory(External/FunshiEngineAssets EXCLUDE_FROM_ALL)
+    target_link_libraries(funshi_assets PUBLIC funshi_stb)
+endif()
+
+# FunshiEngineSceneSerialization: dueno del formato de escena (FOB2, NAM1).
+if(NOT TARGET funshi_escena)
+    set(FUNSHI_ESCENA_TESTS OFF)
+    set(FUNSHI_ESCENA_NLOHMANN_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/External" CACHE PATH
+        "nlohmann/json para FunshiEngineSceneSerialization")
+    add_subdirectory(External/FunshiEngineSceneSerialization EXCLUDE_FROM_ALL)
+endif()
 
 # El motor se compila como libreria estatica (funshi_engine) y el ejecutable
 # solo aporta el punto de entrada (main.cpp). Asi el engine es reutilizable
@@ -123,31 +169,15 @@ option(BUILD_RUNTIME "Construir solo la libreria del motor (sin editor ni prueba
 # del editor. Sirve para validar la frontera de F3 y para que el repo del
 # editor enlace Core sin arrastrar la aplicacion completa. Por defecto ON:
 # el comportamiento del ejecutable actual no cambia.
-option(FUNSHI_BUILD_EDITOR "Compilar la aplicacion de editor y sus fuentes" ON)
+option(FUNSHI_BUILD_EDITOR "Obsoleto: el editor vive en FunshiEngineEditor" OFF)
 
 if(BUILD_ENGINE)
     # main.cpp y main_juego.cpp son puntos de entrada, no parte de la libreria.
     list(REMOVE_ITEM SOURCES ${SRC_DIR}/main.cpp)
     list(REMOVE_ITEM SOURCES ${SRC_DIR}/Runtime/main_juego.cpp)
 
-    # F3: con FUNSHI_BUILD_EDITOR=OFF el motor no compila ninguna fuente del
-    # editor. Los archivos se conservan en el arbol (la extraccion fisica al
-    # repo del editor es el paso siguiente); aca solo se excluyen del target.
-    if(NOT FUNSHI_BUILD_EDITOR)
-        list(FILTER SOURCES EXCLUDE REGEX
-            "/src/(GUI|GUIManager|Proyectos|Exportador|Inspeccion|States)/")
-        list(REMOVE_ITEM SOURCES
-            ${SRC_DIR}/Configuracion/EditorConfig.cpp
-            ${SRC_DIR}/Events/EditorEventBus.cpp
-            ${SRC_DIR}/Input/EditorInput.cpp
-            ${SRC_DIR}/FileManager/PortapapelesSistema.cpp
-            ${SRC_DIR}/FileManager/ReceptorDropGlfw.cpp
-            ${SRC_DIR}/Herramientas/IconosGUI/CatalogoIconos.cpp
-            ${SRC_DIR}/Herramientas/IconosGUI/IconosGUI.cpp
-            ${SRC_DIR}/Herramientas/IconosGUI/ReglaIconoCatalogo.cpp
-            ${SRC_DIR}/Scenes/GizmoController.cpp)
-    endif()
-
+    # Core puro: las fuentes del editor viven en FunshiEngineEditor. No hay
+    # compilacion condicional de editor dentro del motor.
     # El backend Java se compila cuando FUNSHI_JAVA=ON y hay JDK disponible.
     # Debe ir en la libreria principal (funshi_engine) para que los juegos
     # exportados tengan soporte de scripts Java. El target scripts-java-tests
@@ -156,44 +186,29 @@ if(BUILD_ENGINE)
         if(NOT Java_JAVAC_EXECUTABLE)
             # Sin JDK: quitamos BackendJava.cpp para que no falle la
             # compilacion (no hay jni.h).
-            list(REMOVE_ITEM SOURCES ${SRC_DIR}/Behaviour/Backends/BackendJava.cpp)
+            file(GLOB _JAVA_SOURCES ${SRC_DIR}/Behaviour/Backends/BackendJava*.cpp)
+            list(APPEND _JAVA_SOURCES ${SRC_DIR}/Behaviour/Backends/BackendKotlin.cpp)
+            list(REMOVE_ITEM SOURCES ${_JAVA_SOURCES})
         endif()
     else()
         # FUNSHI_JAVA=OFF: BackendJava.cpp no es necesario en la libreria
         # del motor.
-        list(REMOVE_ITEM SOURCES ${SRC_DIR}/Behaviour/Backends/BackendJava.cpp)
+        file(GLOB _JAVA_SOURCES ${SRC_DIR}/Behaviour/Backends/BackendJava*.cpp)
+        list(APPEND _JAVA_SOURCES ${SRC_DIR}/Behaviour/Backends/BackendKotlin.cpp)
+        list(REMOVE_ITEM SOURCES ${_JAVA_SOURCES})
     endif()
 
     add_library(funshi_engine STATIC ${SOURCES} ${HEADERS})
     target_link_libraries(funshi_engine PUBLIC
-        funshi_project_core funshi_diagnostics_core funshi_miniz)
+        funshi_project_core funshi_diagnostics_core funshi_miniz
+        funshi_stb funshi_assets funshi_escena)
+    target_include_directories(funshi_engine PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/External/ImGuiColorTextEdit)
+    target_sources(funshi_engine PRIVATE ${IMGUI_COLOR_TEXT_EDIT_SOURCES})
 
-    if(NOT BUILD_RUNTIME AND FUNSHI_BUILD_EDITOR)
-    # Ejecutable principal (solo el entry point). En modo Core-only no existe:
-    # el editor es otro repositorio y el runtime se compone en la variante.
-    add_executable(${PROJECT_NAME} ${SRC_DIR}/main.cpp)
-    target_link_libraries(${PROJECT_NAME} PRIVATE funshi_engine)
-    # En Windows el binario es GUI (sin consola): WinMain arma argc/argv desde
-    # GetCommandLineW y delega en el arranque comun, y la salida va al log, asi
-    # no se abre ninguna terminal. En Linux no tiene efecto.
-    if(WIN32)
-        target_link_libraries(${PROJECT_NAME} PRIVATE shell32)
-        # Recurso Windows del ejecutable: icono (app.ico) + bloque VERSIONINFO
-        # con CompanyName/ProductVersion. El .rc se genera por configure_file
-        # al directorio de build (junto a una copia del .ico) y el compilador de
-        # recursos de MSVC/MinGW lo enlaza al .exe.
-        configure_file(
-            ${CMAKE_CURRENT_SOURCE_DIR}/packaging/icon/app.rc.in
-            ${CMAKE_BINARY_DIR}/FunshiEngineC.rc @ONLY)
-        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/packaging/icon/app.ico
-             DESTINATION ${CMAKE_BINARY_DIR})
-        target_sources(${PROJECT_NAME} PRIVATE
-            ${CMAKE_BINARY_DIR}/FunshiEngineC.rc)
-    endif()
-    set_target_properties(${PROJECT_NAME} PROPERTIES
-        WIN32_EXECUTABLE TRUE
-    )
-    endif() # NOT BUILD_RUNTIME AND FUNSHI_BUILD_EDITOR
+    # El punto de entrada lo aporta la variante del producto (backend + editor),
+    # nunca este nucleo.
+
     target_include_directories(funshi_engine PUBLIC ${SRC_DIR})
     target_compile_definitions(funshi_engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
 
@@ -514,12 +529,10 @@ file(GLOB IMGUI_SRC ${SRC_DIR}/ImGui/*.cpp ${SRC_DIR}/ImGui/backends/*.cpp)
 target_sources(funshi_engine PRIVATE ${IMGUI_SRC})
 target_include_directories(funshi_engine PUBLIC ${SRC_DIR}/ImGui ${SRC_DIR}/ImGui/backends)
 
-# ImGuizmo (fuera de src): solo lo usa el gizmo del editor.
-if(FUNSHI_BUILD_EDITOR)
-    file(GLOB IMGUZIMO_SRC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo/*.cpp)
-    target_sources(funshi_engine PRIVATE ${IMGUZIMO_SRC})
-    target_include_directories(funshi_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo)
-endif()
+# ImGuizmo (fuera de src): lo usa la vista de escena compartida.
+file(GLOB IMGUZIMO_SRC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo/*.cpp)
+target_sources(funshi_engine PRIVATE ${IMGUZIMO_SRC})
+target_include_directories(funshi_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo)
 
 # nlohmann/json (vendoriado en External/nlohmann) para la configuracion del
 # editor (EditorConfig). Mismamente el nombre .hpp cuelga de External/.
@@ -554,7 +567,7 @@ if(NOT BUILD_RUNTIME)
 # dependencias del motor (ImGui, componentes, EditorController, SceneRegistry).
 # Solo se compila el archivo de test; las fuentes del motor vienen del engine.
 add_executable(comandos-tests
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ComandosTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ComandosTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ComandosTests2.cpp
 )
 target_include_directories(comandos-tests PRIVATE
     ${SRC_DIR}
@@ -660,6 +673,7 @@ endif()
 # la shape compuesta del TilemapCollider (tramos horizontales de tiles solidos).
 add_executable(tilemap-tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/TilemapTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/TilemapTests2.cpp
 )
 target_include_directories(tilemap-tests PRIVATE
     ${SRC_DIR}
@@ -732,7 +746,7 @@ add_executable(manifiesto-assets-tests
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
     ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
-    ${SRC_DIR}/Scenes/ManifiestoAssetsCore.cpp
+    ${SRC_DIR}/Scenes/Serializacion/ManifiestoAssetsCore.cpp
     ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${SRC_DIR}/Configuracion/EditorConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ManifiestoAssetsTests.cpp
@@ -853,10 +867,12 @@ endif()
 # InterfaceComponent.cpp suelto (solo std + glm, sin funshi_engine) para correr
 # tambien en el job headless con BUILD_ENGINE=OFF.
 add_executable(interface-component-tests
-    ${SRC_DIR}/Objetos/Componentes/InterfaceComponent.cpp
+    ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
+    ${SRC_DIR}/Configuracion/EditorConfig.cpp
+    ${SRC_DIR}/Objetos/Componentes/Interfaz/InterfaceComponent.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/InterfaceComponentTests.cpp
 )
-target_link_libraries(interface-component-tests PRIVATE funshi_diagnostics_core)
+target_link_libraries(interface-component-tests PRIVATE funshi_project_core funshi_diagnostics_core)
 target_include_directories(interface-component-tests PRIVATE
     ${SRC_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/External
@@ -890,6 +906,7 @@ add_test(NAME terminal-emulator-tests COMMAND terminal-emulator-tests)
 # SKIP_RETURN_CODE. En Linux forkpty() requiere enlazar -lutil.
 add_executable(terminal-session-tests
     ${SRC_DIR}/Terminal/TerminalSession.cpp
+    ${SRC_DIR}/Terminal/TerminalSessionControl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/TerminalSessionTests.cpp
 )
 target_include_directories(terminal-session-tests PRIVATE ${SRC_DIR})
@@ -938,7 +955,7 @@ endif() # FUNSHI_BUILD_EDITOR
 # cmd.exe que usa el harvest de vcvars. Se compila Proceso.cpp directamente
 # (no hace falta funshi_engine: el modulo es std + API de SO).
 add_executable(proceso-tests
-    ${SRC_DIR}/FileManager/Proceso.cpp
+    ${SRC_DIR}/FileManager/Procesos/Proceso.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ProcesoTests.cpp
 )
 target_include_directories(proceso-tests PRIVATE ${SRC_DIR})
@@ -994,7 +1011,7 @@ endif() # FUNSHI_BUILD_EDITOR
 if(FUNSHI_BUILD_EDITOR)
 add_executable(model-serialization-tests
     ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
-    ${SRC_DIR}/Objetos/Componentes/Model.cpp
+    ${SRC_DIR}/Objetos/Componentes/Render/Model.cpp
     ${SRC_DIR}/Configuracion/EditorConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModelSerializationTests.cpp
 )
@@ -1031,9 +1048,8 @@ endif() # FUNSHI_BUILD_EDITOR
 # rutas (AssetPath), geometria (Mesh) y el registro compartido con un loader
 # artificial, sin Assimp ni pila grafica.
 add_executable(assetmanager-tests
-    ${SRC_DIR}/Assets/AssetManager.cpp
-    ${SRC_DIR}/Assets/Mesh.cpp
-    ${SRC_DIR}/Matematicas/StructVec3.cpp
+    ${SRC_DIR}/Assets/Mallas/AssetManager.cpp
+    ${SRC_DIR}/Assets/Mallas/Mesh.cpp
     ${SRC_DIR}/ExcepcionesCPP/RuntimeException.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/AssetManagerTests.cpp
 )
@@ -1049,11 +1065,14 @@ add_test(NAME assetmanager-tests COMMAND assetmanager-tests)
 # igual que assetmanager-tests: registro compartido + loader artificial, sin
 # stb_image (StbImageLoader es del engine, aqui no entra la pila grafica).
 add_executable(texturemanager-tests
-    ${SRC_DIR}/Assets/TextureManager.cpp
+    ${SRC_DIR}/Assets/Imagenes/TextureManager.cpp
+    ${SRC_DIR}/Assets/Imagenes/StbImageLoader.cpp
     ${SRC_DIR}/ExcepcionesCPP/RuntimeException.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/External/stb_image/stb_image_impl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/TextureManagerTests.cpp
 )
-target_include_directories(texturemanager-tests PRIVATE ${SRC_DIR})
+target_include_directories(texturemanager-tests PRIVATE
+    ${SRC_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/External)
 set_target_properties(texturemanager-tests PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
@@ -1084,11 +1103,10 @@ add_test(NAME estructuras-tests COMMAND estructuras-tests)
 # la cuenta de vertices y los extremos de la guia se pueden verificar sin pila
 # grafica.
 add_executable(rendering-tests
-    ${SRC_DIR}/Rendering/LineBuilder.cpp
-    ${SRC_DIR}/Rendering/GuiaEje.cpp
-    ${SRC_DIR}/Rendering/Difuminado.cpp
-    ${SRC_DIR}/Matematicas/StructVec3.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/RenderingTests.cpp
+    ${SRC_DIR}/Rendering/Lineas/LineBuilder.cpp
+    ${SRC_DIR}/Rendering/Lineas/GuiaEje.cpp
+    ${SRC_DIR}/Rendering/Cielo/Difuminado.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/RenderingTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/RenderingTests2.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/RenderingTests3.cpp
 )
 set_target_properties(rendering-tests PROPERTIES
     CXX_STANDARD 17
@@ -1102,10 +1120,10 @@ add_test(NAME rendering-tests COMMAND rendering-tests)
 # anidados y vectores de grupos) y el round-trip binario del arbol de valores.
 add_executable(scripts-tests
     ${SRC_DIR}/Behaviour/Reflection/BehaviourReflection.cpp
-    ${SRC_DIR}/FileManager/Proceso.cpp
+    ${SRC_DIR}/Behaviour/Reflection/BehaviourReflectionValores.cpp
+    ${SRC_DIR}/FileManager/Procesos/Proceso.cpp
     ${SRC_DIR}/Input/InputScripts.cpp
-    ${SRC_DIR}/Matematicas/StructVec3.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsTests2.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsTests3.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsTests4.cpp
 )
 # El contrato de flags con el que se compilan los scripts C++ se verifica en
 # esta suite (headless y en las tres plataformas): el test necesita el mismo
@@ -1113,6 +1131,8 @@ add_executable(scripts-tests
 target_compile_definitions(scripts-tests PRIVATE
     FUNSHI_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
     FUNSHI_CXX_RUNTIME_FLAG="${FUNSHI_CXX_RUNTIME_FLAG}")
+target_include_directories(scripts-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/External)
 set_target_properties(scripts-tests PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
@@ -1128,12 +1148,29 @@ add_test(NAME scripts-tests COMMAND scripts-tests)
 # Windows igual que en Linux (H-14).
 add_executable(scripts-runtime-tests
     ${SRC_DIR}/Behaviour/Reflection/BehaviourReflection.cpp
+    ${SRC_DIR}/Behaviour/Reflection/BehaviourReflectionValores.cpp
     ${SRC_DIR}/Behaviour/Backends/BackendCpp.cpp
+    ${SRC_DIR}/Behaviour/Backends/BackendRust.cpp
+    ${SRC_DIR}/Behaviour/ManifiestoScriptsPrecompilados.cpp
     ${SRC_DIR}/Behaviour/ScriptRuntime.cpp
+    ${SRC_DIR}/Hilos/MotorHilos.cpp
+    ${SRC_DIR}/Hilos/HiloActual.cpp
+    ${SRC_DIR}/Hilos/TareasScript.cpp
+    ${SRC_DIR}/Behaviour/ScriptGameObjectServiciosTareas.cpp
+    ${SRC_DIR}/Behaviour/ScriptGameObjectServiciosRed.cpp
+    ${SRC_DIR}/Behaviour/ScriptGameObjectServiciosEscenas.cpp
+    ${SRC_DIR}/Behaviour/ScriptGameObjectServiciosEventos.cpp
+    ${SRC_DIR}/Behaviour/AvisosEscenaScript.cpp
+    ${SRC_DIR}/Behaviour/EventosScript.cpp
+    ${SRC_DIR}/Behaviour/DatosPartida.cpp
+    ${SRC_DIR}/Red/ProtocoloRed.cpp
+    ${SRC_DIR}/Red/SesionRed.cpp
+    ${SRC_DIR}/Red/SocketUdp.cpp
+    ${SRC_DIR}/Red/RedScripts.cpp
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
-    ${SRC_DIR}/FileManager/Proceso.cpp
-    ${SRC_DIR}/Matematicas/StructVec3.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsRuntimeTests.cpp
+    ${SRC_DIR}/FileManager/Procesos/Proceso.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsRuntimeTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsRuntimeTests2.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsRuntimeTests3.cpp
 )
 set_target_properties(scripts-runtime-tests PROPERTIES
     CXX_STANDARD 17
@@ -1143,7 +1180,7 @@ set_target_properties(scripts-runtime-tests PROPERTIES
 # The SRC_DIR/CXX_COMPILER macros normally come from the engine target; expose
 # them here too para que el BackendCpp pueda compilar el script de prueba.
 target_include_directories(scripts-runtime-tests PRIVATE ${SRC_DIR})
-target_link_libraries(scripts-runtime-tests PRIVATE funshi_diagnostics_core)
+target_link_libraries(scripts-runtime-tests PRIVATE funshi_project_core funshi_diagnostics_core)
 target_compile_definitions(scripts-runtime-tests
     PRIVATE FUNSHI_SRC_DIR="${SRC_DIR}"
             FUNSHI_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
@@ -1168,8 +1205,8 @@ set_tests_properties(scripts-runtime-tests PROPERTIES SKIP_RETURN_CODE 77)
 # volumen y limpieza. Necesita hilos (El worker thread del motor).
 add_executable(audio-tests
     ${SRC_DIR}/Audio/AudioEngine.cpp
+    ${SRC_DIR}/Audio/GestorMusica.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/AudioEngineTests.cpp
-    ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/EditorConfigStubs.cpp
 )
 target_include_directories(audio-tests PRIVATE ${SRC_DIR})
@@ -1191,7 +1228,7 @@ add_test(NAME audio-tests COMMAND audio-tests)
 add_executable(audio-source-tests
     ${SRC_DIR}/Audio/AudioEngine.cpp
     ${SRC_DIR}/Audio/GestorMusica.cpp
-    ${SRC_DIR}/Objetos/Componentes/AudioSource.cpp
+    ${SRC_DIR}/Objetos/Componentes/Audio/AudioSource.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/AudioSourceTests.cpp
     ${SRC_DIR}/Configuracion/RaizAssets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/EditorConfigStubs.cpp
@@ -1306,18 +1343,19 @@ file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/RutasPlugin
 # manifiesto, parseo, validacion, dependencias/conflictos y lectura desde disco.
 # Headless y sin GUI ni GLFW (solo nlohmann/json y miniz de External).
 add_executable(mods-tests
-    ${SRC_DIR}/Mods/ModVersion.cpp
-    ${SRC_DIR}/Mods/ManifiestoMod.cpp
-    ${SRC_DIR}/Mods/LectorZip.cpp
-    ${SRC_DIR}/Mods/GestorMods.cpp
-    ${SRC_DIR}/Mods/CargadorMods.cpp
-    ${SRC_DIR}/Mods/RegistroPanelesMods.cpp
-    ${SRC_DIR}/Mods/ServiciosMods.cpp
+    ${SRC_DIR}/Mods/Formato/ModVersion.cpp
+    ${SRC_DIR}/Mods/Formato/ManifiestoMod.cpp
+    ${SRC_DIR}/Mods/Formato/LectorZip.cpp
+    ${SRC_DIR}/Mods/Carga/GestorMods.cpp
+    ${SRC_DIR}/Mods/Carga/CargadorMods.cpp
+    ${SRC_DIR}/Mods/Api/RegistroPanelesMods.cpp
+    ${SRC_DIR}/Mods/Api/ServiciosMods.cpp
     ${SRC_DIR}/Configuracion/ProjectPaths.cpp
     ${SRC_DIR}/Configuracion/ProjectManager.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModsTests.cpp
+    ${SRC_DIR}/Configuracion/Proyecto/ArchivoProyecto.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModsTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModsTests2.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModsTests3.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ModsTests4.cpp
 )
-target_link_libraries(mods-tests PRIVATE funshi_diagnostics_core funshi_miniz)
+target_link_libraries(mods-tests PRIVATE funshi_project_core funshi_diagnostics_core funshi_miniz)
 target_include_directories(mods-tests PRIVATE
     ${SRC_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/External
@@ -1338,10 +1376,10 @@ add_test(NAME mods-tests COMMAND mods-tests)
 # muerte y presupuesto de particulas vivas. No toca OpenGL ni glm.
 add_executable(particulas-tests
     ${SRC_DIR}/Particulas/SistemaParticulas.cpp
-    ${SRC_DIR}/Particulas/PerfilParticula.cpp
-    ${SRC_DIR}/Particulas/LectorPerfil.cpp
+    ${SRC_DIR}/Particulas/Perfil/PerfilParticula.cpp
+    ${SRC_DIR}/Particulas/Perfil/LectorPerfil.cpp
     ${SRC_DIR}/Particulas/ParticulasBuilder.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ParticulasTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ParticulasTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ParticulasTests2.cpp
 )
 target_include_directories(particulas-tests PRIVATE ${CMAKE_SOURCE_DIR}/External)
 set_target_properties(particulas-tests PROPERTIES
@@ -1355,6 +1393,8 @@ add_test(NAME particulas-tests COMMAND particulas-tests)
 # busqueda por identificador, cambio de texto/visibilidad e interaccion raton.
 # No toca OpenGL ni glm.
 add_executable(interfaz-ui-tests
+    ${SRC_DIR}/UI/EdicionRectUI.cpp
+    ${SRC_DIR}/UI/LayoutCanvas.cpp
     ${SRC_DIR}/UI/LienzoUI.cpp
     ${SRC_DIR}/UI/SistemaUI.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/InterfazUITests.cpp
@@ -1564,14 +1604,16 @@ add_test(NAME ui-component-tests COMMAND ui-component-tests)
 # WebUIRuntime (registro/seleccion/despacho) y VistasWebUI (ciclo de vida vistas)
 # corren con backend nulo, sin CEF ni GL. Compilan sueltos, necesitan glm.
 add_executable(webui-runtime-tests
+    ${SRC_DIR}/Configuracion/ConfigPersistence.cpp
+    ${SRC_DIR}/Configuracion/EditorConfig.cpp
     ${SRC_DIR}/WebUI/WebUIRuntime.cpp
     ${SRC_DIR}/WebUI/VistasWebUI.cpp
     ${SRC_DIR}/WebUI/EstadoInterfaces.cpp
-    ${SRC_DIR}/Objetos/Componentes/InterfaceComponent.cpp
+    ${SRC_DIR}/Objetos/Componentes/Interfaz/InterfaceComponent.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../tests/WebUIRuntimeTests.cpp
 )
 target_link_libraries(webui-runtime-tests PRIVATE
-    funshi_diagnostics_core funshi_glm)
+    funshi_project_core funshi_diagnostics_core funshi_glm)
 target_include_directories(webui-runtime-tests PRIVATE
     ${SRC_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/External
@@ -1593,8 +1635,7 @@ if(FUNSHI_JAVA)
         ${SRC_DIR}/Behaviour/Backends/BackendJava.cpp
         ${SRC_DIR}/Behaviour/ScriptRuntime.cpp
         ${SRC_DIR}/Configuracion/ProjectPaths.cpp
-        ${SRC_DIR}/FileManager/Proceso.cpp
-        ${SRC_DIR}/Matematicas/StructVec3.cpp
+        ${SRC_DIR}/FileManager/Procesos/Proceso.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../tests/ScriptsJavaTests.cpp
     )
     set_target_properties(scripts-java-tests PROPERTIES

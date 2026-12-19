@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,14 +24,13 @@
 // Jerarquia de errores del pipeline de shaders. El patron es el mismo que en
 // AssetException: una excepcion explicita (con stack trace) en lugar de
 // "std::cerr + continuar con estado roto". Quien construye un ShaderProgram
-// sabre por que fallo (etapa + log del compilador) si el backend no puede
-// compilar los shaders.
+// sabre por que fallo (stage + log del driver) si el driver no soporta GLSL.
 class ShaderUnavailableException : public RuntimeException {
 public:
     ShaderUnavailableException()
-        : RuntimeException("El backend grafico no esta disponible: no se "
-                           "pudieron preparar los shaders.",
-                           "ShaderUnavailableException") {}
+        : RuntimeException("OpenGL moderna no disponible: no se pudieron "
+                           "cargar las funciones de shaders/VAO (segun "
+                           "GLFuncs).", "ShaderUnavailableException") {}
 };
 
 class ShaderCompileException : public RuntimeException {
@@ -47,6 +46,14 @@ public:
     ShaderLinkException(const std::string& infoLog)
         : RuntimeException("Error de linkeo del programa de shaders:\n" +
                            infoLog, "ShaderLinkException") {}
+};
+
+// Error al resolver un #include del fuente GLSL: el fragmento no existe, el
+// include es ciclico o se supera el tope de anidamiento.
+class ShaderIncludeException : public RuntimeException {
+public:
+    explicit ShaderIncludeException(const std::string& mensaje)
+        : RuntimeException(mensaje, "ShaderIncludeException") {}
 };
 
 #endif

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,23 +23,31 @@
 
 #include "../../Objetos/GameObject.h"
 #include "../../Objetos/GameObjectFactory.h"
-#include "../../Comandos/CrearObjetoComando.h"
-#include "../../Scenes/EditorController.h"
-#include "../../Scenes/SceneRegistry.h"
+#include "../../Comandos/Objetos/CrearObjetoComando.h"
+#include "../../Scenes/Editor/EditorController.h"
+#include "../../Scenes/Registro/SceneRegistry.h"
 #include "../../Events/EventBus.h"
 #include "../../Herramientas/IconosGUI/IconosGUI.h"
+#include "../../Localizacion/Localizacion.h"
+#include "../WindowNames.h"
+#include "MenuCrearInterfaz.h"
+#include "../Widgets/Widgets.h"
+#include "../Tema/Escala.h"
+
+using Localizacion::Texto;
 
 SceneSelectedInterface::SceneSelectedInterface(bool state)
-    : GeneralUserInterface("SelectedObjects", state, ImGuiWindowFlags_MenuBar) {}
+    : GeneralUserInterface("SelectedObjects", state, ImGuiWindowFlags_None) {}
 
 void SceneSelectedInterface::bindScene(SceneRegistry* value,
                                        EditorController* controller,
-                                       EventBus* bus) {
+                                       EventBus* bus,
+                                       bool preservarEstado) {
     scene = value;
     editor = controller;
-    sceneTree.bindScene(value, controller, bus);
+    sceneTree.bindScene(value, controller, bus, preservarEstado);
     // Al cambiar de escena la seleccion anterior queda fuera de contexto.
-    if (editor) editor->clearSelection();
+    if (editor && !preservarEstado) editor->clearSelection();
 }
 
 ArbolEnlazado<GameObject*>* SceneSelectedInterface::getEntitysTree() {
@@ -59,22 +67,62 @@ void SceneSelectedInterface::setReturnableEntity(GameObject* object) {
 }
 
 void SceneSelectedInterface::initGUI() {
-    ImGui::Begin(getNameGui().c_str(), &stateGUI, getFlagGui());
+    // Mismos grises y medidas que el Inspector.
+    Widgets::comenzarEstilo();
+    ImGui::Begin(WindowNames::titulo(getNameGui()).c_str(), &stateGUI, getFlagGui());
     ImGui::PushID(this);
 }
 
-void SceneSelectedInterface::contentGUI() {
-	auto* entitys = getEntitysTree();
-    if (!entitys) return;
+void SceneSelectedInterface::dibujarMenuCrear() {
+    if (!ImGui::BeginPopup("##crearEnEscena")) return;
+    ImGui::TextDisabled("%s", Localizacion::tr(Texto::CrearEnEscena));
+    ImGui::Separator();
+    if (ImGui::MenuItem(Localizacion::etiqueta(Texto::NuevoObjetoSimple).c_str(), nullptr, false,
+                        static_cast<bool>(crearObjeto_)))
+        crearObjeto_();
+    if (ImGui::MenuItem(Localizacion::etiqueta(Texto::AgregarCamara).c_str(), nullptr, false,
+                        static_cast<bool>(crearCamara_)))
+        crearCamara_();
+    ImGui::EndPopup();
+}
 
-    // Sin deseleccion por clic en area vacia: la interface se conserva al
-    // navegar con clics (mismo comportamiento que el explorador de archivos).
-    if (!entitys->isEmpty()) sceneTree.draw();
+void SceneSelectedInterface::contentGUI() {
+    // Barra del panel: "+" para crear y buscador por nombre.
+    Widgets::comenzarBarraPanel();
+    if (Widgets::botonMas("##crear", Localizacion::tr(Texto::CrearEnEscena)))
+        ImGui::OpenPopup("##crearEnEscena");
+    ImGui::SameLine(0.0f, Ui::px(6.0f));
+    Widgets::campoBuscar("##buscarJerarquia", filtro_, sizeof(filtro_), 0.0f,
+                         Localizacion::tr(Texto::Buscar));
+    Widgets::terminarBarraPanel();
+    dibujarMenuCrear();
+
+    // La lista va en una ventana hija: la barra queda fija al desplazarse.
+    ImGui::BeginChild("##listaJerarquia", ImVec2(0.0f, 0.0f));
+    auto* entitys = getEntitysTree();
+    if (entitys) {
+        // Toda la escena en una caja, como los componentes del Inspector,
+        // estirada hasta abajo del panel. El icono de escena va solo en la
+        // fila de cada escena (SceneObjectTree) para no repetirlo arriba.
+        Widgets::OpcionesCaja opciones;
+        opciones.hastaAbajo = true;
+        const Widgets::ResultadoCaja caja = Widgets::comenzarCaja(
+            Localizacion::tr(Texto::EscenaPrincipal), "escena", opciones);
+        if (caja.abrirMenu) ImGui::OpenPopup("##crearEnEscena");
+        if (caja.abierta) {
+            sceneTree.setFiltro(filtro_);
+            // Sin deseleccion por clic en area vacia: la interface se conserva al
+            // navegar con clics (mismo comportamiento que el explorador de archivos).
+            if (!entitys->isEmpty()) sceneTree.draw();
+        }
+        Widgets::terminarCaja();
+        dibujarMenuCrear();
+    }
 
     if (ImGui::BeginPopupContextWindow(
             "SelectedEntitysPopup",
             ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
-        if (ImGui::MenuItem("New SimpleObject")) {
+        if (ImGui::MenuItem(Localizacion::etiqueta(Texto::NuevoObjetoSimple).c_str())) {
             if (editor) {
                 // El raiz se pasa a la factoria para que el nombre por defecto
                 // no repita el de ningun objeto del arbol (H-6).
@@ -96,8 +144,13 @@ void SceneSelectedInterface::contentGUI() {
                 if (objeto) setReturnableEntity(objeto);
             }
         }
+        // Click derecho en espacio vacio crea siempre como hijo directo de la
+        // escena, sin anidar en lo que estuviera seleccionado.
+        MenuCrearInterfaz::dibujar(editor, scene,
+                                   scene ? scene->getRoot() : nullptr, true);
         ImGui::EndPopup();
     }
+    ImGui::EndChild();
 }
 
 void SceneSelectedInterface::createGameObject(GameObject* object) {
@@ -146,7 +199,11 @@ bool SceneSelectedInterface::deleteObjectByID(int id) {
 ListaDE<GameObject*>* SceneSelectedInterface::getGameObjects() {
     return scene ? scene->getGameObjects() : nullptr;
 }
-void SceneSelectedInterface::endGUI() { ImGui::PopID(); ImGui::End(); }
+void SceneSelectedInterface::endGUI() {
+    ImGui::PopID();
+    ImGui::End();
+    Widgets::terminarEstilo();
+}
 void SceneSelectedInterface::printGUI() {
     if (stateGUI) { initGUI(); contentGUI(); endGUI(); }
 }

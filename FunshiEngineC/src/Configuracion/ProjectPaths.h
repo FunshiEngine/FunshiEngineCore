@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -39,16 +39,29 @@ namespace ProjectPaths {
 
 // Directorio del ejecutable (ancla portable: config/proyectos junto al binario)
 std::string directorioEjecutable();
+// Ruta completa del ejecutable del proceso (vacia si no se pudo obtener).
+std::string rutaEjecutable();
+
+// Carpeta de datos por usuario del motor (legacy): %APPDATA%\FunshiEngineGL en
+// Windows, $XDG_DATA_HOME/FunshiEngineGL o ~/.local/share/FunshiEngineGL en Linux.
+// Vacia si el proceso no tiene carpeta de usuario definida.
+std::string directorioDatosPorUsuario();
+
+// Raiz compartida del ecosistema FunshiEngine (FUNSHI_HOME):
+//   1. Variable de entorno FUNSHI_HOME (si esta definida)
+//   2. Windows: %LOCALAPPDATA%\FunshiEngine (respaldo %APPDATA%\FunshiEngine)
+//   3. Linux/macOS: $XDG_DATA_HOME/FunshiEngine (respaldo ~/.local/share/FunshiEngine)
+// Alberga FunshiEngine-DATA/, registry/, config/, models/, bin/ y runtime/.
+std::string directorioFunshiHome();
 
 // Raiz FunshiEngine-DATA, donde viven los proyectos, las escenas y la configuracion.
 //
-// Antes vivia SIEMPRE en <exeDir>/FunshiEngine-DATA, lo que solo funciona si el motor
-// esta en una carpeta escribible. Instalado en "C:\Program Files" no lo esta:
-// el ejecutable corre sin elevar y la carpeta la creo el instalador (que si es
-// admin) con los ACL de Program Files, asi que todas las escrituras fallaban en
-// silencio. Por eso la raiz se RESUELVE: se prueba de verdad si se puede
-// escribir y, si no, se usa una carpeta de datos por usuario (%APPDATA% en
-// Windows, ~/.local/share en Linux). La decision se cachea por proceso.
+// Orden de resolucion (cacheado por proceso):
+//   1. FUNSHI_DATA_DIR / FUNSHI_PROJECTS_DATA_DIR (override explicito)
+//   2. FUNSHI_HOME/FunshiEngine-DATA (cuando FUNSHI_HOME esta definida)
+//   3. <exeDir>/FunshiEngine-DATA solo si existe el marcador .funshi-portable
+//   4. <directorioFunshiHome()>/FunshiEngine-DATA (raiz compartida del ecosistema)
+//   5. Respaldo a <exeDir>/FunshiEngine-DATA si no hay carpeta de usuario escribible.
 std::string directorioBase();
 
 // La ubicacion historica (<exeDir>/FunshiEngine-DATA) este o no sea la elegida. Se
@@ -79,8 +92,19 @@ bool copiarArbolSiDestinoVacio(const std::string& origen,
 std::string directorioProyects();
 std::string directorioConfiguraciones();
 std::string directorioExportaciones();
+std::string directorioToolchains();
 
-// Proyecto especifico: <Proyects>/<nombre>
+// Archivo persistente con el indice de proyectos y sus ubicaciones en disco:
+// <Proyects>/proyectos.json
+std::string rutaRegistroProyectos();
+
+// Carpeta de un proyecto dentro de una ubicacion padre elegida:
+// <ubicacionPadre>/<nombre> (si ubicacionPadre esta vacia, usa directorioProyects()).
+std::string directorioProyectoEn(const std::string& ubicacionPadre,
+                                 const std::string& nombreProyecto);
+
+// Proyecto especifico: resuelve desde proyectos.json si esta registrado,
+// o cae al respaldo historico <Proyects>/<nombre>.
 std::string directorioProyecto(const std::string& nombreProyecto);
 
 // Subcarpetas del proyecto
@@ -88,7 +112,6 @@ std::string directorioMemory(const std::string& nombreProyecto);
 std::string directorioBinarios(const std::string& nombreProyecto);
 std::string nombreRaizSrc(const std::string& nombreProyecto);
 std::string directorioSrc(const std::string& nombreProyecto);
-std::string directorioSonidos(const std::string& nombreProyecto);
 std::string directorioScripts(const std::string& nombreProyecto);
 
 // Archivos de configuracion
@@ -99,6 +122,10 @@ std::string rutaConfiguracionProyecto(const std::string& nombreProyecto); // <Me
 std::string rutaScenePrefijo(const std::string& nombreProyecto);
 std::string rutaSceneBBDD(const std::string& nombreProyecto);
 std::string rutaSceneDir(const std::string& nombreProyecto);
+// Varias escenas: indice <Memory>/Escenas.json y prefijo absoluto de una
+// escena a partir del suyo relativo a Memory (ver Scenes/Indice/IndiceEscenas.h).
+std::string rutaIndiceEscenas(const std::string& nombreProyecto);
+std::string rutaEscena(const std::string& nombreProyecto, const std::string& prefijoRelativo);
 std::string rutaImguiIni(const std::string& nombreProyecto);
 
 // Exportacion: <Exportaciones>/<nombreExportacion>/

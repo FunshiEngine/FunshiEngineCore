@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,14 +18,15 @@
 */
 #include "TilemapCollider.h"
 
+#include <cmath>
 #include <vector>
 
 #include <btBulletDynamicsCommon.h>
 
-#include "../../../Rendering/LineBuilder.h"
-#include "../../../Rendering/LineRenderer.h"
+#include "../../../Rendering/Lineas/LineBuilder.h"
+#include "../../../Rendering/Lineas/LineRenderer.h"
 #include "../../GameObject.h"
-#include "../Tilemap.h"
+#include "../Juego2D/Tilemap.h"
 
 namespace {
 // Ancho del wireframe del collider en pixeles (mismo criterio que los demas
@@ -34,53 +35,112 @@ constexpr float kAnchoWire = 2.0f;
 // Media profundidad (Z) de las cajas: el tilemap es 2D, las cajas son finas.
 constexpr float kMediaProfundidad = 0.5f;
 
-// Un tramo horizontal de tiles solidos, en el espacio local del tilemap
-// (1 tile = 1 unidad, fila 0 arriba). Se fusionan celdas contiguas para reducir
-// el numero de cajas de la shape compuesta.
+// Una caja (tramo fusionado de cajas completas o rectangulo recortado) en el
+// espacio local del tilemap (1 tile = 1 unidad, fila 0 arriba).
 struct Tramo {
     float centroX = 0.0f;
     float centroY = 0.0f;
+    float centroZ = 0.0f;
     float mitadX = 0.0f;
+    float mitadY = 0.5f;
+    float rotacionZRad = 0.0f;
 };
 
-// Recorre las capas con colision del tilemap y devuelve sus tramos solidos.
-std::vector<Tramo> recolectarTramos(const Tilemap& tilemap) {
-    std::vector<Tramo> tramos;
-    if (!tilemap.tilesetValido()) return tramos;
+// Poligono 2D ya transformado al espacio local del tilemap (extruido en Z).
+struct PoligonoLocal {
+    float centroZ = 0.0f;
+    std::vector<std::pair<float, float>> vertices;
+};
+
+struct FormasTilemap {
+    std::vector<Tramo> cajas;
+    std::vector<PoligonoLocal> poligonos;
+};
+
+// Recorre las capas con colision del tilemap y recolecta cajas y poligonos.
+FormasTilemap recolectarFormas(const Tilemap& tilemap) {
+    FormasTilemap formas;
+    if (!tilemap.tilesetValido()) return formas;
     const Tileset& ts = tilemap.getTileset();
 
-    const auto esSolido = [&ts](std::uint32_t id) {
-        return id > 0 && id < ts.solido.size() && ts.solido[id] != 0;
+    const auto esCajaCompleta = [&ts](std::uint32_t id) {
+        return ts.colisionDe(id).tipo == TipoColisionTile::CajaCompleta;
     };
+    constexpr float kGradosARad = 3.14159265358979323846f / 180.0f;
 
     for (int capa = 0; capa < tilemap.cantidadCapas(); ++capa) {
         const CapaTilemap* c = tilemap.capa(capa);
         if (!c || !c->colision) continue;
+        const float rad = c->rotacionZ * kGradosARad;
+        const float cs = std::cos(rad);
+        const float sn = std::sin(rad);
+        const float sx = c->escala[0];
+        const float sy = c->escala[1];
+        auto aLocal = [&](float lx, float ly, float& ox, float& oy) {
+            const float px = lx * sx;
+            const float py = ly * sy;
+            ox = c->posicion[0] + px * cs - py * sn;
+            oy = c->posicion[1] + px * sn + py * cs;
+        };
+
         for (int y = 0; y < c->alto; ++y) {
             int x = 0;
             while (x < c->ancho) {
                 const std::uint32_t id =
                     c->tiles[static_cast<std::size_t>(y) * c->ancho + x];
-                if (!esSolido(id)) {
+                const ColisionTile col = ts.colisionDe(id);
+                if (!col.tieneColision()) {
                     ++x;
                     continue;
                 }
-                const int inicio = x;
-                while (x < c->ancho &&
-                       esSolido(c->tiles[static_cast<std::size_t>(y) * c->ancho +
-                                         x]))
-                    ++x;
-                const int largo = x - inicio;
-                Tramo t;
-                t.centroX = static_cast<float>(inicio) +
-                            static_cast<float>(largo) * 0.5f;
-                t.centroY = -(static_cast<float>(y) + 0.5f);
-                t.mitadX = static_cast<float>(largo) * 0.5f;
-                tramos.push_back(t);
+                if (col.tipo == TipoColisionTile::CajaCompleta) {
+                    const int inicio = x;
+                    while (x < c->ancho &&
+                           esCajaCompleta(
+                               c->tiles[static_cast<std::size_t>(y) * c->ancho + x]))
+                        ++x;
+                    const int largo = x - inicio;
+                    const float lx =
+                        static_cast<float>(inicio) + static_cast<float>(largo) * 0.5f;
+                    const float ly = -(static_cast<float>(y) + 0.5f);
+                    Tramo t;
+                    aLocal(lx, ly, t.centroX, t.centroY);
+                    t.centroZ = c->posicion[2];
+                    t.mitadX = static_cast<float>(largo) * 0.5f * std::fabs(sx);
+                    t.mitadY = 0.5f * std::fabs(sy);
+                    t.rotacionZRad = rad;
+                    formas.cajas.push_back(t);
+                    continue;
+                }
+                if (col.tipo == TipoColisionTile::Rectangulo) {
+                    const float lx = static_cast<float>(x) + (col.minX + col.maxX) * 0.5f;
+                    const float ly = -(static_cast<float>(y) + (col.minY + col.maxY) * 0.5f);
+                    Tramo t;
+                    aLocal(lx, ly, t.centroX, t.centroY);
+                    t.centroZ = c->posicion[2];
+                    t.mitadX = (col.maxX - col.minX) * 0.5f * std::fabs(sx);
+                    t.mitadY = (col.maxY - col.minY) * 0.5f * std::fabs(sy);
+                    t.rotacionZRad = rad;
+                    formas.cajas.push_back(t);
+                } else if (col.tipo == TipoColisionTile::Poligono &&
+                           col.vertices.size() >= 3) {
+                    PoligonoLocal poly;
+                    poly.centroZ = c->posicion[2];
+                    poly.vertices.reserve(col.vertices.size());
+                    for (const PuntoColisionTile& p : col.vertices) {
+                        float vx = 0.0f;
+                        float vy = 0.0f;
+                        aLocal(static_cast<float>(x) + p.x,
+                               -(static_cast<float>(y) + p.y), vx, vy);
+                        poly.vertices.emplace_back(vx, vy);
+                    }
+                    formas.poligonos.push_back(std::move(poly));
+                }
+                ++x;
             }
         }
     }
-    return tramos;
+    return formas;
 }
 } // namespace
 
@@ -88,35 +148,55 @@ TilemapCollider::TilemapCollider(float radio, Transform* transformOfDadObject,
                                  GameObject* owner)
     : Collider(radio, transformOfDadObject, owner) {}
 
-TilemapCollider::~TilemapCollider() {
-    for (btCollisionShape* caja : cajas_) delete caja;
+bool TilemapCollider::sincronizar() {
+    const Tilemap* tilemap = owner ? owner->getComponent<Tilemap>() : nullptr;
+    const std::uint64_t rev = tilemap ? tilemap->revision() : 0;
+    if (rev == ultimaRevision_) return false;
+    invalidateCollisionShape();
+    ultimaRevision_ = rev;
+    return true;
 }
 
 std::unique_ptr<btCollisionShape> TilemapCollider::createCollisionShape() {
-    // La shape compuesta anterior ya se libero (Collider::collisionShape), pero
-    // sus cajas no: btCompoundShape no las posee. Se liberan antes de rearmar.
-    for (btCollisionShape* caja : cajas_) delete caja;
-    cajas_.clear();
-
     auto* compound = new btCompoundShape();
 
     Tilemap* tilemap = owner ? owner->getComponent<Tilemap>() : nullptr;
     if (tilemap) {
-        for (const Tramo& tramo : recolectarTramos(*tilemap)) {
+        ultimaRevision_ = tilemap->revision();
+        const FormasTilemap formas = recolectarFormas(*tilemap);
+        for (const Tramo& tramo : formas.cajas) {
             auto* caja = new btBoxShape(
-                btVector3(tramo.mitadX, 0.5f, kMediaProfundidad));
+                btVector3(tramo.mitadX, tramo.mitadY, kMediaProfundidad));
             btTransform transformada;
             transformada.setIdentity();
             transformada.setOrigin(
-                btVector3(tramo.centroX, tramo.centroY, 0.0f));
+                btVector3(tramo.centroX, tramo.centroY, tramo.centroZ));
+            if (std::fabs(tramo.rotacionZRad) > 1e-6f) {
+                transformada.setRotation(
+                    btQuaternion(btVector3(0.0f, 0.0f, 1.0f), tramo.rotacionZRad));
+            }
             compound->addChildShape(transformada, caja);
-            cajas_.push_back(caja);
+        }
+        for (const PoligonoLocal& poly : formas.poligonos) {
+            auto* hull = new btConvexHullShape();
+            for (const auto& v : poly.vertices) {
+                hull->addPoint(
+                    btVector3(v.first, v.second, poly.centroZ - kMediaProfundidad),
+                    false);
+                hull->addPoint(
+                    btVector3(v.first, v.second, poly.centroZ + kMediaProfundidad),
+                    false);
+            }
+            hull->recalcLocalAabb();
+            btTransform identidad;
+            identidad.setIdentity();
+            compound->addChildShape(identidad, hull);
         }
     }
     return std::unique_ptr<btCollisionShape>(compound);
 }
 
-void TilemapCollider::dibujarCollider() {
+void TilemapCollider::dibujarCollider(const float color[4]) {
     if (!owner) return;
     const Tilemap* tilemap = owner->getComponent<Tilemap>();
     if (!tilemap) return;
@@ -125,12 +205,61 @@ void TilemapCollider::dibujarCollider() {
     float modelArr[16];
     buildMatrixFromTransform(&myT, modelArr);
 
-    const float color[4] = {0.2f, 0.9f, 0.4f, 1.0f};
+    static constexpr float kVerde[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    const float* trazo = color ? color : kVerde;
     LineBuilder builder;
-    for (const Tramo& t : recolectarTramos(*tilemap)) {
-        const float origen[3] = {t.centroX, t.centroY, 0.0f};
-        const float semilado[3] = {t.mitadX, 0.5f, kMediaProfundidad};
-        builder.agregarCaja(origen, semilado, color);
+    static constexpr int kAristasCaja[12][2] = {
+        {0, 1}, {1, 2}, {2, 3}, {3, 0},
+        {4, 5}, {5, 6}, {6, 7}, {7, 4},
+        {0, 4}, {1, 5}, {2, 6}, {3, 7},
+    };
+    const FormasTilemap formas = recolectarFormas(*tilemap);
+    for (const Tramo& t : formas.cajas) {
+        const float cs = std::cos(t.rotacionZRad);
+        const float sn = std::sin(t.rotacionZRad);
+        const float corners[4][2] = {
+            {-t.mitadX, -t.mitadY},
+            { t.mitadX, -t.mitadY},
+            { t.mitadX,  t.mitadY},
+            {-t.mitadX,  t.mitadY},
+        };
+        float v[8][3];
+        for (int i = 0; i < 4; ++i) {
+            const float rx = t.centroX + corners[i][0] * cs - corners[i][1] * sn;
+            const float ry = t.centroY + corners[i][0] * sn + corners[i][1] * cs;
+            v[i][0] = rx;
+            v[i][1] = ry;
+            v[i][2] = t.centroZ - kMediaProfundidad;
+            v[i + 4][0] = rx;
+            v[i + 4][1] = ry;
+            v[i + 4][2] = t.centroZ + kMediaProfundidad;
+        }
+        builder.agregarAristas(&v[0][0], 8, &kAristasCaja[0][0], 12, trazo);
+    }
+    for (const PoligonoLocal& poly : formas.poligonos) {
+        const int n = static_cast<int>(poly.vertices.size());
+        if (n < 3) continue;
+        std::vector<float> verts(static_cast<std::size_t>(n) * 2 * 3, 0.0f);
+        std::vector<int> aristas;
+        aristas.reserve(static_cast<std::size_t>(n) * 6);
+        for (int i = 0; i < n; ++i) {
+            const float vx = poly.vertices[static_cast<std::size_t>(i)].first;
+            const float vy = poly.vertices[static_cast<std::size_t>(i)].second;
+            verts[static_cast<std::size_t>(i) * 3 + 0] = vx;
+            verts[static_cast<std::size_t>(i) * 3 + 1] = vy;
+            verts[static_cast<std::size_t>(i) * 3 + 2] = poly.centroZ - kMediaProfundidad;
+            verts[static_cast<std::size_t>(i + n) * 3 + 0] = vx;
+            verts[static_cast<std::size_t>(i + n) * 3 + 1] = vy;
+            verts[static_cast<std::size_t>(i + n) * 3 + 2] = poly.centroZ + kMediaProfundidad;
+            const int sig = (i + 1) % n;
+            aristas.push_back(i);
+            aristas.push_back(sig);
+            aristas.push_back(i + n);
+            aristas.push_back(sig + n);
+            aristas.push_back(i);
+            aristas.push_back(i + n);
+        }
+        builder.agregarAristas(verts.data(), n * 2, aristas.data(), n * 3, trazo);
     }
     lineRenderer().dibujar(builder, obtenerWireBatch(), modelArr, kAnchoWire);
 }

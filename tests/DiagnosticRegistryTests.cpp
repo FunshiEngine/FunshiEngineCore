@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -57,6 +57,22 @@ EventoDiagnostico crearEvento(const std::string& mensaje,
 int main() {
     TempPruebas::CarpetaPrueba carpeta("funshi_diagnosticos_tests");
     const fs::path archivo = carpeta.ruta() / "diagnosticos.jsonl";
+
+    {
+        RegistroDiagnosticos registro(carpeta.ruta() / "resumen.jsonl", 10);
+        RegistroDiagnosticos::Resumen vacio = registro.resumen();
+        CHECK(!vacio.hayUltimo && vacio.errores == 0 && vacio.advertencias == 0,
+              "sin eventos el resumen esta vacio");
+        registro.registrar(crearEvento("aviso", NivelDiagnostico::Advertencia));
+        registro.registrar(crearEvento("falla", NivelDiagnostico::Error));
+        registro.registrar(crearEvento("grave", NivelDiagnostico::Critico));
+        registro.registrar(crearEvento("dato", NivelDiagnostico::Informacion));
+        const RegistroDiagnosticos::Resumen r = registro.resumen();
+        CHECK(r.errores == 2, "el resumen cuenta errores y criticos juntos");
+        CHECK(r.advertencias == 1, "el resumen cuenta las advertencias");
+        CHECK(r.hayUltimo && r.ultimo.mensaje == "dato",
+              "el resumen trae el ultimo evento");
+    }
 
     {
         RegistroDiagnosticos registro(archivo, 3);
@@ -158,6 +174,51 @@ int main() {
           "un fallo sin excepción conserva el código y el mensaje");
     CHECK(RegistroDiagnosticos::leerArchivo(archivoPublicadores, 10).size() == 3,
           "los publicadores escriben sus eventos en JSONL");
+
+    // Un log por proyecto: al cambiar de archivo se recargan los eventos de
+    // ese archivo y los nuevos se anotan con el proyecto activo.
+    {
+        const fs::path archivoA = carpeta.ruta() / "Alfa" / "diagnosticos.jsonl";
+        const fs::path archivoB = carpeta.ruta() / "Beta" / "diagnosticos.jsonl";
+        RegistroDiagnosticos registro(archivoA, 50);
+        EventoDiagnostico enAlfa;
+        enAlfa.nivel = NivelDiagnostico::Informacion;
+        enAlfa.modulo = "Pruebas";
+        enAlfa.mensaje = "evento de Alfa";
+        registro.registrar(enAlfa);
+
+        registro.cambiarArchivo(archivoB, "Beta");
+        CHECK(registro.ultimos().empty(), "el log del otro proyecto no muestra eventos ajenos");
+        EventoDiagnostico enBeta = enAlfa;
+        enBeta.mensaje = "evento de Beta";
+        registro.registrar(enBeta);
+        const auto deBeta = RegistroDiagnosticos::leerArchivo(archivoB, 10);
+        CHECK(deBeta.size() == 1 && deBeta[0].proyecto == "Beta",
+              "el evento nuevo va al archivo del proyecto y se anota con su nombre");
+
+        registro.cambiarArchivo(archivoA, "Alfa");
+        const auto deAlfa = registro.ultimos();
+        CHECK(deAlfa.size() == 1 && deAlfa[0].mensaje == "evento de Alfa",
+              "al volver al proyecto se recarga solo su log");
+        CHECK(registro.proyecto() == "Alfa", "el registro sabe de que proyecto es el log");
+
+        const fs::path deJuego = RegistroDiagnosticos::archivoDeProyecto("Juego");
+        CHECK(deJuego.filename() == "diagnosticos.jsonl" &&
+                  deJuego.parent_path().filename() == "Diagnosticos" &&
+                  deJuego.parent_path().parent_path().filename() == "Memory",
+              "el log de un proyecto vive en su carpeta Memory/Diagnosticos");
+        CHECK(RegistroDiagnosticos::archivoDeProyecto("") == RegistroDiagnosticos::archivoPorDefecto(),
+              "sin proyecto se usa el log global");
+
+        // La revision avanza en cada mutacion del registro (registrar, limpiar, cambiarArchivo).
+        const std::uint64_t rev0 = registro.revision();
+        registro.registrar(enAlfa);
+        const std::uint64_t rev1 = registro.revision();
+        CHECK(rev1 > rev0, "registrar avanza la revision del registro");
+        registro.limpiarTodo();
+        const std::uint64_t rev2 = registro.revision();
+        CHECK(rev2 > rev1, "limpiarTodo avanza la revision del registro");
+    }
 
     std::cout << (fallos == 0 ? "OK" : "FALLOS") << ": " << total
               << " comprobaciones" << std::endl;

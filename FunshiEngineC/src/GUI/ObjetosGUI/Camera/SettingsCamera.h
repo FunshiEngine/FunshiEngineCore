@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,20 +20,20 @@
 #define SETTINGSCAMERA_H
 #include "../SettingsComponent.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/CameraComponent.h"
+#include "../../../Objetos/Componentes/Escena/CameraComponent.h"
 #include "../../../Configuracion/DimensionProyecto.h"
 
 class SettingsCamera : public SettingsComponent {
-	GameObject* gameObject;
-	// Dimension del proyecto: en 2D la camara es siempre ortografica, asi que
-	// se ocultan el selector de proyeccion y el FOV.
-	DimensionProyecto dimension_ = DimensionProyecto::TresD;
+    GameObject* gameObject;
+    // Dimension del proyecto: en 2D la camara es siempre ortografica, asi que
+    // se ocultan el selector de proyeccion y el FOV.
+    DimensionProyecto dimension_ = DimensionProyecto::TresD;
 public:
-	explicit SettingsCamera(GameObject* gameObject);
-	void setDimension(DimensionProyecto dimension) noexcept {
-		dimension_ = dimension;
-	}
-	void showDataComponent() override;
-	Component* getComponent() override { return gameObject ? gameObject->getComponent<CameraComponent>() : nullptr; }
+    explicit SettingsCamera(GameObject* gameObject);
+    void setDimension(DimensionProyecto dimension) noexcept {
+        dimension_ = dimension;
+    }
+    void showDataComponent() override;
+    Component* getComponent() override { return objetivo<CameraComponent>(gameObject); }
 };
 #endif

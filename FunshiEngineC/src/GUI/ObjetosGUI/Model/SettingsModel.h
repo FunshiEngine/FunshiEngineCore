@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,14 +19,22 @@
 #ifndef SETTINGSMODEL_H
 #define SETTINGSMODEL_H
 #include "../SettingsComponent.h"
-#include "../../../Objetos/Componentes/Model.h"
+#include "../SelectorArchivoProyecto.h"
+#include "../../../Objetos/Componentes/Render/Model.h"
+
+#include <string>
 
 class SettingsModel : public SettingsComponent {
 protected:
-	Model* myModel;
+    Model* myModel;
+    SelectorArchivoProyecto selector_;
+    void asignarRuta(const std::string& ruta);
 public:
-	explicit SettingsModel(GameObject* objeto);
-	void showDataComponent() override;
-	Component* getComponent() override { return myModel; }
+    explicit SettingsModel(GameObject* objeto);
+    void showDataComponent() override;
+    void alFijarObjetivo() override {
+        if (auto* propio = dynamic_cast<Model*>(objetivo_)) myModel = propio;
+    }
+    Component* getComponent() override { return myModel; }
 };
 #endif

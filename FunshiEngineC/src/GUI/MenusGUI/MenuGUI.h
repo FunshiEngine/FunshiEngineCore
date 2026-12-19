@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -56,6 +56,10 @@
 // - MenuModel debe permanecer sin dependencias de ImGui/GLFW (testeable).
 // =====================================================================
 
+#include <chrono>
+#include <filesystem>
+#include <unordered_map>
+
 #include "MenuModel.h"
 #include "MenuView.h"
 #include "StartMenuPresenter.h"
@@ -105,11 +109,18 @@ public:
     // escena por VolumenCambio -> AudioEngine::setVolumenMaestro.
     float getVolumenMaestro() const noexcept;
     void setVolumenMaestro(float volumen);
+    float getEscalaInterfaz() const noexcept;
+    void setEscalaInterfaz(float escala);
 
     // Perfil de apariencia del editor editado en la vista Opciones. Se aplica
     // a ImGui (TemaEditor) y a la escena (fondo y grilla) por AparienciaCambio.
     const Apariencia& getApariencia() const noexcept;
     void setApariencia(const Apariencia& valor);
+
+    const MapaAtajosEditor& getAtajosEditor() const noexcept;
+    void setAtajosEditor(const MapaAtajosEditor& valor);
+    const GestorPerfilesAtajosEditor& getPerfilesAtajos() const noexcept;
+    void setPerfilesAtajos(const GestorPerfilesAtajosEditor& valor);
 
     // Accion global "Restablecer configuracion" (Opciones): vuelve el modelo a
     // los defaults y publica ReiniciarConfiguracion para que main reapique
@@ -134,6 +145,16 @@ public:
     void setProyectoAEliminar(const std::string& nombre) noexcept;
     void limpiarProyectoAEliminar() noexcept;
 
+    const std::string& getProyectoADesvincular() const noexcept;
+    void setProyectoADesvincular(const std::string& nombre) noexcept;
+    void limpiarProyectoADesvincular() noexcept;
+
+    // Importar proyecto (passthrough al modelo): la vista pide vincular o
+    // copiar y main ejecuta la operacion y deja el resultado.
+    const MenuModel::PedidoImportar& getImportacion() const noexcept;
+    void limpiarImportacion() noexcept;
+    void setResultadoImportacion(const MenuModel::ResultadoImportar& resultado);
+
     // ---- Vista ConfigProyecto (barra de secciones + intenciones) ----
 
     // Seccion activa de la barra de navegacion de ConfigProyecto (el gestor
@@ -150,17 +171,25 @@ public:
     void setAccionProyecto(MenuModel::AccionProyecto accion) noexcept;
     void limpiarAccionProyecto() noexcept;
 
-    // Dimension elegida para el proyecto nuevo en la seccion "Crear proyecto".
-    // La lee el gestor al crear y la persiste en la config del proyecto.
+    // Dimension y ubicacion padre elegidas para el proyecto nuevo en la
+    // seccion "Crear proyecto". Las lee el gestor al crear.
     DimensionProyecto getDimensionProyecto() const noexcept;
     void setDimensionProyecto(DimensionProyecto dimension) noexcept;
+    const std::string& getUbicacionCrearProyecto() const noexcept;
+    void setUbicacionCrearProyecto(const std::string& ubicacion) noexcept;
+    void limpiarUbicacionCrearProyecto() noexcept;
 
-    // Refresca el listado de proyectos disponibles mostrado en el menu: los
-    // proyectos SON las carpetas del directorio base de FunshiEngine-DATA. La
-    // fachada lo lee del disco y lo vuelca al modelo (nunca la vista); main lo
-    // invoca mientras el menu esta visible para reflejar carpetas creadas o
-    // borradas externamente.
+    // Nombre del proyecto creado en esta sesion para priorizarlo primero en la
+    // lista de proyectos recientes debajo de "Datos del proyecto".
+    const std::string& getUltimoProyectoCreado() const noexcept;
+    void setUltimoProyectoCreado(const std::string& nombre) noexcept;
+
+    // Refresca el listado de proyectos disponibles desde disco de inmediato.
     void actualizarProyectos();
+    // Refresca el listado solo si fue invalidado o vencio el intervalo minimo
+    // y cambio el mtime del directorio Proyects/ o de proyectos.json.
+    void refrescarProyectosSiCorresponde();
+    void invalidarCacheProyectos() noexcept;
 
     const std::string& getIdioma() const noexcept;
     void setIdioma(const std::string& valor) noexcept;
@@ -169,6 +198,7 @@ public:
     // usa para publicar los cambios de apariencia/idioma; las ventanas
     // internas no se pasan punteros entre si.
     void setEditorEventBus(EditorEventBus* bus) noexcept;
+    void setIconosGUI(IconosGUI* iconos) noexcept { view.setIconosGUI(iconos); }
 
 private:
     // Orden de membresia = orden de construccion: el presentador se construye
@@ -180,6 +210,22 @@ private:
     MenuView view;
     // Puntero NO propietario al bus de GUI interna (lo posee GUIManager).
     EditorEventBus* busEditor = nullptr;
+
+    struct CacheDimensionProyecto {
+        std::string rutaConfig;
+        bool existia = false;
+        std::filesystem::file_time_type mtime{};
+        DimensionProyecto dimension = DimensionProyecto::TresD;
+    };
+    std::unordered_map<std::string, CacheDimensionProyecto> cacheDimensiones_;
+    std::chrono::steady_clock::time_point ultimoCheckProyectos_{};
+    bool proyectosCargados_ = false;
+    bool proyectosSucios_ = true;
+    bool existiaDirProyects_ = false;
+    std::filesystem::file_time_type mtimeDirProyects_{};
+    bool existiaRegistro_ = false;
+    std::filesystem::file_time_type mtimeRegistro_{};
+    std::string ultimoCreadoCache_;
 
     // Traduce un cambio del modelo (MenuModel::Campo) a un evento del bus. Un
     // unico lugar de salida: sirve tanto para los setter de la fachada como

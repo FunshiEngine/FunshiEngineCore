@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -40,9 +40,14 @@
 #include <iostream>
 #include <string>
 
+#include "../FunshiEngineC/src/Configuracion/AtajosTecladoEditor.h"
 #include "../FunshiEngineC/src/GUI/Estado/EstadoInterfazImGui.h"
 #include "../FunshiEngineC/src/GUI/Navegacion/SidebarOrbitaGUI.h"
-#include "../FunshiEngineC/src/Scenes/OperacionGizmo.h"
+#include "../FunshiEngineC/src/GUI/SceneGUI/SeleccionArbol.h"
+#include "../FunshiEngineC/src/Scenes/Editor/ModoViewport.h"
+#include "../FunshiEngineC/src/Scenes/Editor/OperacionGizmo.h"
+#include "../FunshiEngineC/src/Scenes/Editor/TransicionViewport.h"
+#include "../FunshiEngineC/src/Scenes/Editor/Zoom2D.h"
 
 #include "ImGuizmo.h"
 
@@ -124,6 +129,23 @@ int main() {
         io.WantCaptureKeyboard = false;
         CHECK(!estado.capturaTeclado(),
               "con la bandera apagada la interfaz no captura el teclado");
+
+        // Un menu abierto se lleva el teclado aunque ImGui no lo pida: Escape
+        // cierra el menu y no saca al editor al menu de inicio.
+        io.DisplaySize = ImVec2(800.0f, 600.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.Fonts->Build();
+        ImGui::NewFrame();
+        ImGui::OpenPopup("##menuDePrueba");
+        const bool abierto = ImGui::BeginPopup("##menuDePrueba");
+        CHECK(abierto, "el popup de prueba se abre");
+        io.WantCaptureKeyboard = false;
+        CHECK(estado.capturaTeclado(),
+              "con un menu abierto la interfaz captura el teclado");
+        CHECK(estado.motivoCapturaTeclado() == "menu o popup abierto",
+              "el motivo nombra el menu abierto");
+        if (abierto) ImGui::EndPopup();
+        ImGui::EndFrame();
     }
     ImGui::DestroyContext();
 
@@ -167,6 +189,154 @@ int main() {
           "un numero desconocido cae en la operacion por defecto");
     CHECK(numeroDeOperacion(OperacionGizmo::Rotar) == 120,
           "el numero de la operacion es el que se persiste");
+
+    // --- 6. MapaAtajosEditor: defaults, coincidencia, conflictos y formato ---
+    {
+        MapaAtajosEditor mapa;
+        CHECK(mapa.coincide(AccionEditor::GuardarProyecto, 83 /*S*/, 0x0002 /*CTRL*/),
+              "GuardarProyecto por defecto coincide con Ctrl+S");
+        CHECK(!mapa.coincide(AccionEditor::GuardarProyecto, 83 /*S*/, 0),
+              "GuardarProyecto no dispara sin Ctrl");
+        CHECK(mapa.obtener(AccionEditor::GuardarProyecto).formatear() == "Ctrl+S",
+              "formatear muestra Ctrl+S");
+        CHECK(mapa.conflictosPara(AccionEditor::GuardarProyecto).empty(),
+              "defaults no tienen conflictos");
+
+        // Remapear Rehacer a Ctrl+S crea conflicto mutuo con GuardarProyecto.
+        mapa.establecer(AccionEditor::Rehacer, CombinacionTecla{"S", true, false, false});
+        CHECK(mapa.coincide(AccionEditor::Rehacer, 83, 0x0002),
+              "Rehacer remapeado coincide con Ctrl+S");
+        CHECK(!mapa.conflictosPara(AccionEditor::GuardarProyecto).empty() &&
+                  !mapa.conflictosPara(AccionEditor::Rehacer).empty(),
+              "detecta conflicto cuando dos acciones comparten combinacion");
+
+        // Movimiento continuo ignora modificadores y soporta coincideTecla.
+        mapa.establecer(AccionEditor::CamaraAdelante, CombinacionTecla{"UP", true, false, false});
+        CHECK(!mapa.obtener(AccionEditor::CamaraAdelante).ctrl &&
+                  mapa.coincideTecla(AccionEditor::CamaraAdelante, 265 /*UP*/),
+              "movimiento continuo limpia modificadores y coincide por tecla fisica");
+
+        mapa.restablecerAccion(AccionEditor::Rehacer);
+        CHECK(mapa.conflictosPara(AccionEditor::GuardarProyecto).empty(),
+              "restablecerAccion resuelve el conflicto");
+
+        // Defaults 2D: W/S intercambian con SPACE/LEFT_SHIFT.
+        const MapaAtajosEditor mapa2D = MapaAtajosEditor::porDefecto2D();
+        CHECK(mapa2D.obtener(AccionEditor::CamaraSubir).tecla == "W" &&
+                  mapa2D.obtener(AccionEditor::CamaraBajar).tecla == "S" &&
+                  mapa2D.obtener(AccionEditor::CamaraAdelante).tecla == "SPACE" &&
+                  mapa2D.obtener(AccionEditor::CamaraAtras).tecla == "LEFT_SHIFT",
+              "porDefecto2D intercambia W/S con SPACE/LEFT_SHIFT");
+
+        // GestorPerfilesAtajosEditor: herencia, override por proyecto y renombre.
+        GestorPerfilesAtajosEditor gestor;
+        const std::string pPropio = gestor.crearOAsignarPerfilParaProyecto("Pong", true);
+        CHECK(pPropio == "Proyecto: Pong" &&
+                  gestor.perfilAsignadoA("Pong") == "Proyecto: Pong",
+              "crearOAsignarPerfilParaProyecto crea y asocia perfil propio 2D");
+        gestor.obtenerMutable(pPropio)->establecer(
+            AccionEditor::CamaraSubir, CombinacionTecla{"I", false, false, false});
+        CHECK(gestor.resolverParaProyecto("Pong", true).obtener(AccionEditor::CamaraSubir).tecla == "I" &&
+                  gestor.resolverParaProyecto("Otro2D", true).obtener(AccionEditor::CamaraSubir).tecla == "W",
+              "editar perfil de proyecto no altera el perfil global2D heredado por otros");
+        gestor.renombrarProyecto("Pong", "SuperPong");
+        CHECK(gestor.resolverParaProyecto("SuperPong", true).obtener(AccionEditor::CamaraSubir).tecla == "I",
+              "renombrarProyecto migra la asociacion de perfil");
+    }
+
+    // --- 6. Zoom 2D con la rueda (#5) ----------------------------------------
+    {
+        const float base = 5.0f;
+        CHECK(cerca(Zoom2D::aplicar(base, 0.0f), base),
+              "sin desplazamiento de rueda el orthoSize no cambia");
+        const float acercado = Zoom2D::aplicar(base, 1.0f);
+        CHECK(acercado < base && cerca(acercado, base * Zoom2D::kFactorPorNotch),
+              "rueda arriba acerca multiplicando por kFactorPorNotch");
+        const float alejado = Zoom2D::aplicar(base, -1.0f);
+        CHECK(alejado > base && cerca(alejado, base / Zoom2D::kFactorPorNotch),
+              "rueda abajo aleja dividiendo por kFactorPorNotch");
+        CHECK(cerca(Zoom2D::aplicar(0.11f, 50.0f), Zoom2D::kMinimo),
+              "acercar demasiado acota al minimo kMinimo");
+        CHECK(cerca(Zoom2D::aplicar(190.0f, -50.0f), Zoom2D::kMaximo),
+              "alejar demasiado acota al maximo kMaximo");
+        CHECK(cerca(Zoom2D::aplicar(base, std::nanf("")), base),
+              "un yoffset NaN conserva el valor actual");
+    }
+
+    // --- 7. Transicion suave del viewport (#9) -------------------------------
+    {
+        const TransicionViewport::RectViewport panel{100.0f, 50.0f, 800.0f, 450.0f};
+        const TransicionViewport::RectViewport completo{0.0f, 0.0f, 1280.0f, 720.0f};
+        const auto r0 = TransicionViewport::interpolar(panel, completo, 0.0f);
+        CHECK(cerca(r0.x, 100.0f) && cerca(r0.y, 50.0f) &&
+                  cerca(r0.w, 800.0f) && cerca(r0.h, 450.0f),
+              "en t=0 la interpolacion coincide con el rect del panel");
+        const auto rMid = TransicionViewport::interpolar(panel, completo, 0.5f);
+        CHECK(cerca(rMid.x, 50.0f) && cerca(rMid.y, 25.0f) &&
+                  cerca(rMid.w, 1040.0f) && cerca(rMid.h, 585.0f),
+              "en t=0.5 smoothstep esta en el punto medio exacto");
+        const auto r1 = TransicionViewport::interpolar(panel, completo, 1.0f);
+        CHECK(cerca(r1.x, 0.0f) && cerca(r1.y, 0.0f) &&
+                  cerca(r1.w, 1280.0f) && cerca(r1.h, 720.0f),
+              "en t=1 la interpolacion coincide con pantalla completa");
+
+        float t = 0.0f;
+        t = TransicionViewport::avanzar(t, 1.0f, 0.09f, 0.18f);
+        CHECK(cerca(t, 0.5f) && TransicionViewport::enCurso(t),
+              "avanzar la mitad de la duracion llega a 0.5 y esta en curso");
+        t = TransicionViewport::avanzar(t, 1.0f, 0.5f, 0.18f);
+        CHECK(cerca(t, 1.0f) && !TransicionViewport::enCurso(t),
+              "avanzar mas alla de la duracion satura en 1.0");
+        t = TransicionViewport::avanzar(t, 0.0f, 0.09f, 0.18f);
+        CHECK(cerca(t, 0.5f) && TransicionViewport::enCurso(t),
+              "volver hacia el panel retrocede suavemente");
+    }
+
+    // --- 8. Navegacion Ctrl+D y Ctrl+A sobre orden visible (#4) --------------
+    {
+        const MapaAtajosEditor def = MapaAtajosEditor::porDefecto3D();
+        CHECK(def.obtener(AccionEditor::EliminarSeleccion).tecla == "DELETE" &&
+                  !def.obtener(AccionEditor::EliminarSeleccion).ctrl,
+              "EliminarSeleccion usa DELETE por defecto");
+        CHECK(def.obtener(AccionEditor::SeleccionarAnterior).tecla == "D" &&
+                  def.obtener(AccionEditor::SeleccionarAnterior).ctrl,
+              "SeleccionarAnterior usa Ctrl+D por defecto");
+        CHECK(def.obtener(AccionEditor::SeleccionarTodo).tecla == "A" &&
+                  def.obtener(AccionEditor::SeleccionarTodo).ctrl,
+              "SeleccionarTodo usa Ctrl+A por defecto");
+
+        const std::vector<int> visibles = {10, 20, 30, 40};
+        CHECK(SeleccionArbol::anteriorVisible(visibles, 30, 0) == 20,
+              "Ctrl+D sube al elemento visible inmediatamente anterior");
+        CHECK(SeleccionArbol::anteriorVisible(visibles, 10, 0) == 10,
+              "en el primero de la jerarquia se mantiene en el primero");
+        CHECK(SeleccionArbol::anteriorVisible(visibles, 999, 0) == 40,
+              "sin seleccion previa elige el ultimo visible");
+        const auto todos = SeleccionArbol::todosSinRaiz(visibles, 10, 0);
+        CHECK(todos.size() == 3 && todos[0] == 20 && todos[2] == 40,
+              "Ctrl+A selecciona todos los visibles excluyendo la raiz");
+    }
+
+    // --- 9. Modo de interaccion del viewport: Pan vs Seleccion (#1) ----------
+    {
+        CHECK(!ModoViewportUtil::esPan(ModoViewport::Seleccion),
+              "Seleccion no es Pan");
+        CHECK(ModoViewportUtil::esPan(ModoViewport::Pan),
+              "Pan se reconoce como modo Pan");
+        CHECK(!ModoViewportUtil::superoUmbralArrastre(5.9f) &&
+                  ModoViewportUtil::superoUmbralArrastre(6.0f),
+              "el umbral de 6 px distingue clic de arrastre");
+
+        float der = 0.0f, arr = 0.0f;
+        // En ortografica: orthoSize=5 (altura visible=10) sobre 500 px -> 100 px = 2 unidades.
+        ModoViewportUtil::desplazamientoMundo(100.0f, 50.0f, true, 5.0f, 500.0f, 1.0f, der, arr);
+        CHECK(cerca(der, -2.0f) && cerca(arr, 1.0f),
+              "pan 2D mueve la camara en sentido inverso al arrastre con escala exacta");
+
+        ModoViewportUtil::desplazamientoMundo(10.0f, -20.0f, false, 5.0f, 500.0f, 2.0f, der, arr);
+        CHECK(der < 0.0f && arr < 0.0f,
+              "pan 3D en perspectiva traduce dx/dy al plano de la camara");
+    }
 
     std::cout << (fallos == 0 ? "OK" : "FALLOS") << ": " << total
               << " comprobaciones" << std::endl;

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -38,13 +38,24 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
-#include "../FunshiEngineC/src/Objetos/Componentes/InterfaceComponent.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Interfaz/InterfaceComponent.h"
+#include "../FunshiEngineC/src/WebUI/BackendNull.h"
 #include "../FunshiEngineC/src/WebUI/EstadoInterfaces.h"
+#include "../FunshiEngineC/src/WebUI/IWebUIBackend.h"
 #include "../FunshiEngineC/src/WebUI/VistaWebUI.h"
 #include "../FunshiEngineC/src/WebUI/VistasWebUI.h"
 #include "../FunshiEngineC/src/WebUI/WebUIRuntime.h"
+
+// El contrato de la interfaz web no tiene comportamiento por defecto (cada
+// backend declara que hace al arrancar, al bombear y al cerrar) y el backend
+// nulo lo implementa entero.
+static_assert(std::is_abstract<IWebUIBackend>::value,
+              "el contrato de la interfaz web exige implementar todos sus metodos");
+static_assert(!std::is_abstract<BackendNullWebUI>::value,
+              "el backend nulo implementa el contrato completo");
 
 namespace {
 

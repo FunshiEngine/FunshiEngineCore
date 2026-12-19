@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,7 +21,7 @@
 
 #include "../SettingsComponent.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/InterfaceComponent.h"
+#include "../../../Objetos/Componentes/Interfaz/InterfaceComponent.h"
 
 // Inspector del InterfaceComponent: ruta del .html de la interfaz (HUD) que se
 // muestra delante de la camara principal al entrar en modo play, mas su
@@ -32,7 +32,10 @@ class SettingsInterface : public SettingsComponent {
 public:
     explicit SettingsInterface(GameObject* gameObject);
     void showDataComponent() override;
-    Component* getComponent() override { return gameObject ? gameObject->getComponent<InterfaceComponent>() : nullptr; }
+    bool tieneActivoEnCabecera() override;
+    bool activoEnCabecera() override;
+    void fijarActivoEnCabecera(bool activo) override;
+    Component* getComponent() override { return objetivo<InterfaceComponent>(gameObject); }
 };
 
 #endif // SETTINGSINTERFACE_H

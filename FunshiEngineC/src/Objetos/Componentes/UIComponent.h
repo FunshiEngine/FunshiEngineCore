@@ -19,7 +19,7 @@
 #ifndef UICOMPONENT_H
 #define UICOMPONENT_H
 
-#include "Component.h"
+#include "Nucleo/Component.h"
 
 #include "../../UI/LienzoUI.h"
 #include "../../UI/SistemaUI.h"

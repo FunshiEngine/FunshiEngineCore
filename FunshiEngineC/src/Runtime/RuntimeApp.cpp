@@ -123,10 +123,11 @@ int ejecutar(const OpcionesRuntime& opciones,
     io.IniFilename = nullptr;
     MotorImGui::init(window, true);
 
-    // GameScene sin GUIManager: nucleo de render, fisica, scripts e input.
-    GameScene* scene = new GameScene();
-    // El runtime dibuja el HUD de las interfaces de juego sobre la escena.
-    scene->setHUDJuegoVisible(true);
+    // GameScene sin GUIManager: nucleo de render, fisica, scripts e input. El
+    // backend activo es el que instalo la fabrica de la variante mas arriba.
+    GameScene* scene = new GameScene(nullptr, Rendering::Backend::activeBackend());
+    // El HUD de las interfaces de juego lo dibuja GameScene a traves de
+    // CapaInterfazJuego; no hay un interruptor separado en el runtime.
 
     const std::string dirEjecutable = ProjectPaths::directorioEjecutable();
     std::string nombreProyecto = opciones.proyecto;

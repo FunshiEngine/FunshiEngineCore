@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,13 +20,13 @@
 #define SETTINGSCOLOR_H
 #include "../SettingsComponent.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/Color.h"
+#include "../../../Objetos/Componentes/Render/Color.h"
 
 class SettingsColor : public SettingsComponent {
-	GameObject* gameObject;
+    GameObject* gameObject;
 public:
-	explicit SettingsColor(GameObject* gameObject);
-	void showDataComponent() override;
-	Component* getComponent() override { return gameObject ? gameObject->getComponent<Color>() : nullptr; }
+    explicit SettingsColor(GameObject* gameObject);
+    void showDataComponent() override;
+    Component* getComponent() override { return objetivo<Color>(gameObject); }
 };
 #endif

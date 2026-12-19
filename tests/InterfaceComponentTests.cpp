@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -35,7 +35,8 @@
 #include <string>
 
 #include "TempPruebas.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/InterfaceComponent.h"
+#include "../FunshiEngineC/src/Configuracion/EditorConfig.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Interfaz/InterfaceComponent.h"
 
 namespace {
 
@@ -136,12 +137,47 @@ void formatoViejoNoSePasaDeLargo() {
           "el lector no consume bytes de mas tras el payload viejo");
 }
 
+// Portabilidad: al serializar se relativiza contra raizAssetsFijada y al
+// deserializar se absolutiza contra la nueva raiz (proyecto movido o exportado).
+void rutaPortableAlCambiarRaiz() {
+    const TempPruebas::CarpetaPrueba raizA("funshi_iface_raiz_a");
+    const TempPruebas::CarpetaPrueba raizB("funshi_iface_raiz_b");
+    const std::filesystem::path archivo = raizA.ruta() / "interfaz_portable.bin";
+
+    EditorConfig::fijarRaizAssets(raizA.ruta().string());
+    InterfaceComponent origen;
+    origen.setRutaHtml((raizA.ruta() / "Interfaces" / "hud.html").string());
+    origen.setZ(3.0f);
+    {
+        std::ofstream out(archivo, std::ios::binary);
+        origen.saveComponent(&out);
+    }
+
+    EditorConfig::fijarRaizAssets(raizB.ruta().string());
+    InterfaceComponent leido;
+    {
+        std::ifstream in(archivo, std::ios::binary);
+        leido.loadComponent(&in);
+    }
+    EditorConfig::fijarRaizAssets("");
+
+    const std::string esperado =
+        (raizB.ruta() / "Interfaces" / "hud.html").lexically_normal().string();
+    const std::string obtenido =
+        std::filesystem::path(leido.getRutaHtml()).lexically_normal().string();
+    CHECK(obtenido == esperado,
+          "InterfaceComponent relativiza al guardar y absolutiza en la nueva raiz");
+    CHECK(leido.getZ() == 3.0f,
+          "InterfaceComponent conserva los campos tras la ruta portable");
+}
+
 } // namespace
 
 int main() {
     valoresPorDefecto();
     roundTrip();
     formatoViejoNoSePasaDeLargo();
+    rutaPortableAlCambiarRaiz();
 
     std::cout << (fallos == 0 ? "OK" : "FALLOS") << ": " << total
               << " comprobaciones" << std::endl;

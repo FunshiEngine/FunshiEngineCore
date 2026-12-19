@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,21 +19,28 @@
 
 #include "SettingsMateriales.h"
 
+#include <algorithm>
 #include <cstring>
 #include <exception>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "../../../Assets/AssetManager.h"
-#include "../../../Assets/Mesh.h"
-#include "../../../Objetos/Componentes/Materiales.h"
-#include "../../../Objetos/Componentes/Model.h"
+#include "../../../Assets/Mallas/AssetManager.h"
+#include "../../../Assets/Mallas/Mesh.h"
+#include "../../../Objetos/Componentes/Render/Materiales.h"
+#include "../../../Objetos/Componentes/Render/Model.h"
 #include "../../../Objetos/GameObject.h"
 #include "../../../Rendering/Preview/IPreviewMaterial.h"
-#include "../../../Scenes/EditorController.h"
+#include "../../../Scenes/Editor/EditorController.h"
 #include "../Material/EditorMaterialGUI.h"
 #include <imgui.h>
+#include "../../../Localizacion/Localizacion.h"
+#include "../../Widgets/Widgets.h"
+
+#include <cstdio>
+
+using Localizacion::Texto;
 
 SettingsMateriales::SettingsMateriales(GameObject* gameObject,
                                          EditorController* editor,
@@ -46,21 +53,19 @@ SettingsMateriales::SettingsMateriales(GameObject* gameObject,
 SettingsMateriales::~SettingsMateriales() {}
 
 Component* SettingsMateriales::getComponent() {
-    return gameObject->getComponent<Materiales>();
+    return objetivo<Materiales>(gameObject);
 }
 
 void SettingsMateriales::showDataComponent() {
-    Materiales* materiales = gameObject->getComponent<Materiales>();
+    Materiales* materiales = objetivo<Materiales>(gameObject);
     if (!materiales) return;
 
-    ImGui::Text("===Materiales por region===");
-    ImGui::TextWrapped(
-        "Cada region de la malla (la cara de un cubo, la parte de un "
-        "personaje) puede llevar su propio material y sus texturas. La region "
-        "se identifica con el nombre del material del archivo.");
+    using Localizacion::tr;
+    Widgets::nota("%s", tr(Texto::CadaRegionDeLaMalla));
 
-    // Sincronizar con el modelo: agrega las regiones que declara el archivo.
-    if (ImGui::Button("Sincronizar con el modelo")) {
+    if (Widgets::botonAncho(tr(Texto::SincronizarConElModelo))) {
+        // Nombres de material que declara la malla del Model hermano, en el
+        // orden de sus submallas.
         std::vector<std::string> nombres;
         Model* model = gameObject->getComponent<Model>();
         if (model && editor && editor->getAssetManager()) {
@@ -73,37 +78,40 @@ void SettingsMateriales::showDataComponent() {
                     }
                 }
             } catch (const std::exception&) {
-                // El modelo no se pudo cargar: se avisa abajo con el conteo.
             }
         }
         const int anadidas = materiales->sincronizarCon(nombres);
         if (nombres.empty()) {
-            ImGui::Text("El modelo no declara regiones con material.");
+            mensaje_ = tr(Texto::ElModeloNoDeclaraRegiones);
         } else {
-            ImGui::Text("Regiones anadidas: %d", anadidas);
+            char texto[128];
+            std::snprintf(texto, sizeof(texto), tr(Texto::RegionesAnadidas), anadidas);
+            mensaje_ = texto;
         }
     }
 
-    ImGui::Separator();
-
-    // Anadir una region a mano (por si el archivo no declara material).
+    // Nueva region: nombre a la izquierda del valor y Anadir al final de la
+    // fila (tambien con Enter).
     char buffer[256] = {0};
     std::strncpy(buffer, nombreNuevaRegion_.c_str(), sizeof(buffer) - 1);
     buffer[sizeof(buffer) - 1] = '\0';
-    if (ImGui::InputText("Nueva region", buffer, sizeof(buffer))) {
-        nombreNuevaRegion_ = buffer;
-    }
+    Widgets::etiqueta(tr(Texto::NuevaRegion));
+    const char* anadir = tr(Texto::Anadir);
+    const float anchoBoton = ImGui::CalcTextSize(anadir).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(std::max(1.0f, Widgets::anchoValor() - anchoBoton - ImGui::GetStyle().ItemSpacing.x));
+    const bool enter = ImGui::InputText("##nuevaRegion", buffer, sizeof(buffer),
+                                        ImGuiInputTextFlags_EnterReturnsTrue);
+    nombreNuevaRegion_ = buffer;
     ImGui::SameLine();
-    if (ImGui::Button("Anadir") && !nombreNuevaRegion_.empty()) {
-        if (!materiales->agregarRegion(nombreNuevaRegion_)) {
-            ImGui::Text("Ya existe una region con ese nombre.");
-        }
+    if ((ImGui::Button(anadir) || enter) && !nombreNuevaRegion_.empty()) {
+        mensaje_ = materiales->agregarRegion(nombreNuevaRegion_) ? std::string()
+                                                                 : tr(Texto::YaExisteUnaRegionCon);
         nombreNuevaRegion_.clear();
     }
+    if (!mensaje_.empty()) Widgets::nota("%s", mensaje_.c_str());
 
-    ImGui::Separator();
-
-    // Una entrada por region: su material y sus texturas.
+    // Cada region es una seccion plegable con su editor de material y, al
+    // pie, Quitar region.
     const std::size_t cantidad = materiales->cantidadRegiones();
     if (presetsAplicados_.size() < cantidad) {
         presetsAplicados_.resize(cantidad, -1);
@@ -111,23 +119,21 @@ void SettingsMateriales::showDataComponent() {
     for (std::size_t i = 0; i < cantidad; ++i) {
         const Materiales::Region& region = materiales->regiones()[i];
         ImGui::PushID(static_cast<int>(i));
-        const bool abierto =
-            ImGui::CollapsingHeader(region.nombre.c_str(),
-                                    ImGuiTreeNodeFlags_DefaultOpen);
-        if (abierto && region.material) {
-            // Cada region tiene su propia vista previa: la clave la
-            // distingue (con el id del objeto y el nombre de la region), para
-            // que se puedan ver a la vez y no se pisen entre objetos.
-            const std::string clave = "region:" +
-                                      std::to_string(gameObject->getId()) +
-                                      ":" + region.nombre;
-            dibujarEditorMaterial(*region.material, presetsAplicados_[i],
-                                  preview, clave);
-        }
-        if (ImGui::SmallButton("Quitar region")) {
-            materiales->quitarRegion(region.nombre);
-            ImGui::PopID();
-            break; // la lista cambio: se vuelve a dibujar en el proximo frame
+        if (Widgets::seccion(region.nombre.c_str(), true)) {
+            if (region.material) {
+                const std::string clave = "region:" +
+                                          std::to_string(gameObject->getId()) +
+                                          ":" + region.nombre;
+                dibujarEditorMaterial(*region.material, presetsAplicados_[i],
+                                      preview, clave, &contexto_);
+            }
+            const bool quitar = Widgets::botonAncho(tr(Texto::QuitarRegion));
+            Widgets::terminarSeccion();
+            if (quitar) {
+                materiales->quitarRegion(region.nombre);
+                ImGui::PopID();
+                break; // la lista cambio: se vuelve a dibujar en el proximo frame
+            }
         }
         ImGui::PopID();
     }

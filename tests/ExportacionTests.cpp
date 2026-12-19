@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,7 +26,7 @@
 //     terminar, para que la interfaz pueda mostrarlo en vez de perderlo,
 //   - la barra de menu le pasa al dialogo el proyecto activo.
 //
-// Patron de autoria (ver AGENTS.md): CHECK definido en este archivo, sin
+// Patron de autoria (ver Skills): CHECK definido en este archivo, sin
 // dependencias de GUI, y salida final "OK/FALLOS: N comprobaciones".
 
 #include <filesystem>
@@ -34,8 +34,13 @@
 #include <iostream>
 #include <string>
 
+#include "../FunshiEngineC/src/Behaviour/ManifiestoScriptsPrecompilados.h"
+#include "../FunshiEngineC/src/Exportador/ConfigJuegoExportado.h"
+#include "../FunshiEngineC/src/Exportador/DescubrimientoScripts.h"
 #include "../FunshiEngineC/src/Exportador/EstadoExportacion.h"
 #include "../FunshiEngineC/src/Exportador/GameExporter.h"
+#include "../FunshiEngineC/src/Hilos/MotorHilos.h"
+#include "../FunshiEngineC/src/Exportador/IconoYFirmaExportacion.h"
 #include "../FunshiEngineC/src/Exportador/ImportacionesPE.h"
 #include "../FunshiEngineC/src/Exportador/PrecondicionesExportacion.h"
 #include "../FunshiEngineC/src/GUI/Export/ExportDialog.h"
@@ -398,6 +403,236 @@ static void comprobarDirectorioBuild() {
     std::filesystem::remove_all(otro, ec);
 }
 
+static void comprobarManifiestoExportado() {
+    CarpetaTemporal carpeta("manifiesto");
+    const std::string ruta =
+        ConfigJuegoExportado::rutaPorDefecto(carpeta.ruta.string());
+
+    ConfigJuegoExportado::Datos origen;
+    origen.proyecto = "Pong2D";
+    origen.modoJuego = true;
+    origen.dimension = DimensionProyecto::DosD;
+    origen.camaraActivaId = 7;
+    origen.icono = "icon.png";
+
+    CHECK(ConfigJuegoExportado::escribir(ruta, origen),
+          "se escribe JuegoExportado.json con dimension, camara activa e icono");
+
+    ConfigJuegoExportado::Datos leido;
+    CHECK(ConfigJuegoExportado::leer(ruta, leido),
+          "se lee JuegoExportado.json completo");
+    CHECK(leido.proyecto == "Pong2D" && leido.modoJuego,
+          "el manifiesto conserva proyecto y modoJuego");
+    CHECK(leido.dimension == DimensionProyecto::DosD,
+          "el manifiesto conserva dimension 2D");
+    CHECK(leido.camaraActivaId == 7,
+          "el manifiesto conserva camaraActivaId");
+    CHECK(leido.icono == "icon.png",
+          "el manifiesto conserva la ruta relativa del icono");
+
+    // Compatibilidad hacia atras: un manifiesto viejo sin dimension/camara
+    // cae a 3D y seleccion automatica (-1).
+    {
+        std::ofstream legado(ruta, std::ios::trunc);
+        legado << "{\"proyecto\":\"Viejo\",\"modoJuego\":true}";
+    }
+    ConfigJuegoExportado::Datos leidoLegado;
+    CHECK(ConfigJuegoExportado::leer(ruta, leidoLegado),
+          "un manifiesto previo sin dimension/camara se lee igual");
+    CHECK(leidoLegado.dimension == DimensionProyecto::TresD &&
+              leidoLegado.camaraActivaId == -1 && leidoLegado.icono.empty(),
+          "un manifiesto previo usa defaults 3D, camara -1 y sin icono");
+}
+
+void comprobarIconoYFirma() {
+    CarpetaTemporal dir("icono_y_firma");
+
+    // 1. SHA-256 vector estandar ("abc").
+    const std::string archivoAbc = (dir.ruta / "abc.txt").string();
+    {
+        std::ofstream f(archivoAbc, std::ios::binary | std::ios::trunc);
+        f << "abc";
+    }
+    std::string hex, err;
+    CHECK(IconoYFirmaExportacion::calcularSha256Archivo(archivoAbc, hex, err) &&
+              hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "SHA-256 coincide con el vector estandar FIPS 180-4");
+
+    // 2. Generacion de .ico desde un BMP valido (2x2 rojo, 24bpp) + .rc.
+    const std::string rutaBmp = (dir.ruta / "test.bmp").string();
+    {
+        const unsigned char bmp[70] = {
+            'B','M', 70,0,0,0, 0,0,0,0, 54,0,0,0,
+            40,0,0,0, 2,0,0,0, 2,0,0,0, 1,0, 24,0, 0,0,0,0, 16,0,0,0,
+            0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+            0,0,255, 0,255,0, 0,0,
+            255,0,0, 255,255,255, 0,0
+        };
+        std::ofstream f(rutaBmp, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    }
+    const std::string rutaIco = (dir.ruta / "app_icon.ico").string();
+    CHECK(IconoYFirmaExportacion::generarArchivoIco(rutaBmp, rutaIco, err),
+          "genera un .ico valido a partir de una imagen");
+    CHECK(IconoYFirmaExportacion::esArchivoIcoValido(rutaIco),
+          "el .ico generado tiene cabecera ICONDIR valida");
+
+    const std::string rutaRc = (dir.ruta / "app_icon.rc").string();
+    CHECK(IconoYFirmaExportacion::generarArchivoRcIcono("app_icon.ico", rutaRc, err),
+          "genera el archivo .rc para recursos Windows");
+
+    // 3. Validaciones de icono y firma.
+    ConfigIconoExportacion cfgIcono;
+    cfgIcono.rutaIcono = rutaBmp;
+    CHECK(IconoYFirmaExportacion::validarIcono(cfgIcono, false, err),
+          "desktop acepta imagen BMP/PNG/ICO valida");
+    CHECK(!IconoYFirmaExportacion::validarIcono(cfgIcono, true, err),
+          "Android rechaza icono que no sea PNG");
+
+    ConfigFirmaExportacion cfgFirma;
+    cfgFirma.habilitar = true;
+    CHECK(!IconoYFirmaExportacion::validarFirma(true, false, cfgFirma, err),
+          "firma Windows exige certificado .pfx/.p12 existente");
+    CHECK(!IconoYFirmaExportacion::validarFirma(false, true, cfgFirma, err),
+          "firma Android exige keystore y alias");
+    cfgFirma.rutaKeystore = archivoAbc;
+    cfgFirma.aliasClave = "release";
+    CHECK(IconoYFirmaExportacion::validarFirma(false, true, cfgFirma, err),
+          "firma Android valida cuando existen keystore y alias");
+
+    // 4. Lanzador Linux .desktop con icono.
+    CHECK(IconoYFirmaExportacion::escribirLanzadorLinuxDesktop(
+              dir.ruta.string(), "MiJuego", "MiJuegoBin", "icon.png", err),
+          "escribe el lanzador Linux .desktop");
+    std::ifstream fDesk(dir.ruta / "MiJuegoBin.desktop");
+    std::string contenidoDesk((std::istreambuf_iterator<char>(fDesk)),
+                              std::istreambuf_iterator<char>());
+    CHECK(contenidoDesk.find("Icon=") != std::string::npos &&
+              contenidoDesk.find("icon.png") != std::string::npos &&
+              contenidoDesk.find("Exec=") != std::string::npos,
+          "el lanzador .desktop referencia el ejecutable y el icono");
+}
+
+void comprobarPrecompilacionYManifiestoScripts() {
+    namespace fs = std::filesystem;
+    CarpetaTemporal tmp("scripts_precomp");
+    const fs::path srcDir = tmp.ruta / "srcJuego";
+    const fs::path binDir = tmp.ruta / "Binarios";
+    fs::create_directories(srcDir / "Scripts" / "Jugador");
+    fs::create_directories(srcDir / "Scripts" / "Enemigo");
+    fs::create_directories(srcDir / "Prefabs");
+    fs::create_directories(binDir / "Scene");
+
+    // Dos scripts con el mismo nombre en subcarpetas distintas.
+    {
+        std::ofstream(srcDir / "Scripts" / "Jugador" / "Control.cpp") << "// a\n";
+        std::ofstream(srcDir / "Scripts" / "Enemigo" / "Control.cpp") << "// b\n";
+    }
+
+    // Simular un binario ObjectN1.db con un componente Script cuyo nombre de
+    // clase difiere del stem del archivo.
+    {
+        std::ofstream db(binDir / "Scene" / "ObjectN1.db", std::ios::binary);
+        const std::uint32_t magic = 0x31535346u; // FSS1
+        const std::uint32_t version = 3;
+        const std::string ruta = "Scripts/Jugador/Control.cpp";
+        const std::string clase = "ControlJugadorPersonalizado";
+        const std::size_t rLen = ruta.size();
+        const std::size_t cLen = clase.size();
+        db.write(reinterpret_cast<const char*>(&magic), sizeof(magic));
+        db.write(reinterpret_cast<const char*>(&version), sizeof(version));
+        db.write(reinterpret_cast<const char*>(&rLen), sizeof(rLen));
+        db.write(ruta.data(), static_cast<std::streamsize>(rLen));
+        db.write(reinterpret_cast<const char*>(&cLen), sizeof(cLen));
+        db.write(clase.data(), static_cast<std::streamsize>(cLen));
+    }
+
+    const auto encontrados = DescubrimientoScripts::descubrirEnProyecto(
+        srcDir.string(), binDir.string());
+    CHECK(encontrados.size() == 2,
+          "descubre ambos scripts C++ en subcarpetas distintas");
+    if (encontrados.size() == 2) {
+        CHECK(encontrados[0].nombreTarget != encontrados[1].nombreTarget,
+              "targets CMake sin colision para scripts con igual stem");
+        bool encontroClaseCustom = false;
+        for (const auto& s : encontrados) {
+            if (s.rutaRelativa == "Scripts/Jugador/Control.cpp" &&
+                s.clase == "ControlJugadorPersonalizado") {
+                encontroClaseCustom = true;
+            }
+        }
+        CHECK(encontroClaseCustom,
+              "extrae el nombre de clase real declarado en ObjectN#.db");
+    }
+
+    const std::string bloqueCMake =
+        DescubrimientoScripts::generarBloqueCMakeScriptsCpp(
+            encontrados, "/opt/engine", srcDir.string(), true);
+    CHECK(bloqueCMake.find("funshi_scripts_export") != std::string::npos,
+          "genera target agregador funshi_scripts_export");
+    CHECK(bloqueCMake.find("FUNSHI_NOMBRE_CLASE=ControlJugadorPersonalizado") !=
+              std::string::npos,
+          "pasa el nombre de clase personalizado al compilador");
+    CHECK(bloqueCMake.find("/EXPORT:FUNSHI_CREAR_COMPORTAMIENTO") !=
+              std::string::npos,
+          "exporta la fabrica en MSVC");
+
+    // Roundtrip y busqueda en manifiesto de scripts precompilados.
+    const fs::path dirExport = tmp.ruta / "export";
+    fs::create_directories(dirExport / "scripts_bin" / "cpp");
+    const fs::path binDummy =
+        dirExport / "scripts_bin" / "cpp" / "script_test.so";
+    {
+        std::ofstream(binDummy) << "bin";
+    }
+    ManifiestoScriptsPrecompilados m;
+    m.version = 1;
+    m.runtimeVersion = MotorScript::versionRuntimeScript;
+    m.plataforma = "linux";
+    m.entradas.push_back({"Scripts/Jugador/Control.cpp",
+                          "ControlJugadorPersonalizado", "cpp",
+                          "cpp/script_test.so"});
+    const std::string rutaM =
+        ManifiestoScriptsPrecompilados::rutaPorDefecto(dirExport.string());
+    CHECK(ManifiestoScriptsPrecompilados::escribir(rutaM, m),
+          "escribe scripts_bin/manifiesto.json");
+
+    std::string hallado, err;
+    CHECK(ManifiestoScriptsPrecompilados::buscarArtefacto(
+              dirExport.string(),
+              (dirExport / "Scripts" / "Jugador" / "Control.cpp").string(),
+              "ControlJugadorPersonalizado", "cpp",
+              MotorScript::versionRuntimeScript, hallado, err),
+          "resuelve el artefacto precompilado desde manifiesto.json");
+    CHECK(err.empty() && fs::exists(hallado),
+          "la ruta resuelta existe en scripts_bin/cpp");
+
+    // Rechazo por version de runtime incompatible.
+    CHECK(!ManifiestoScriptsPrecompilados::buscarArtefacto(
+              dirExport.string(),
+              (dirExport / "Scripts" / "Jugador" / "Control.cpp").string(),
+              "ControlJugadorPersonalizado", "cpp",
+              MotorScript::versionRuntimeScript + 1, hallado, err),
+          "rechaza manifiesto con runtimeVersion incompatible");
+    CHECK(!err.empty(),
+          "reporta diagnostico claro cuando runtimeVersion no coincide");
+}
+
+static void comprobarDestruccionExporterConPoolSinIniciar() {
+    MotorHilos pool(1);
+    {
+        GameExporter::Config cfg;
+        cfg.nombreProyecto = "ProyectoSinIniciar";
+        cfg.nombreEjecutable = "Juego";
+        GameExporter exporter(cfg);
+        exporter.setMotorHilos(&pool);
+        CHECK(!exporter.haTerminado(),
+              "exporter sin iniciar reporta haTerminado() == false");
+    }
+    CHECK(true,
+          "destruir GameExporter con MotorHilos asignado sin iniciar no bloquea");
+}
+
 int main() {
     comprobarPrecondiciones();
     comprobarEstado();
@@ -406,6 +641,10 @@ int main() {
     comprobarDependencias();
     comprobarLogExportacion();
     comprobarDirectorioBuild();
+    comprobarManifiestoExportado();
+    comprobarIconoYFirma();
+    comprobarPrecompilacionYManifiestoScripts();
+    comprobarDestruccionExporterConPoolSinIniciar();
 
     std::cout << (fallos == 0 ? "OK" : "FALLOS") << ": " << total
               << " comprobaciones" << std::endl;

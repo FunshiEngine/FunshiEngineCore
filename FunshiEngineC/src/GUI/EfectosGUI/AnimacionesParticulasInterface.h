@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,7 +22,8 @@
 #include <string>
 
 #include "../GeneralUserInterface.h"
-#include "../../Particulas/PerfilParticula.h"
+#include "../../Animacion/ClipAnimacion.h"
+#include "../../Particulas/Perfil/PerfilParticula.h"
 
 class EditorController;
 
@@ -54,11 +55,16 @@ protected:
     void dibujarCurvaColores();
     void dibujarZonaCarga();
     void generarPerfil();
+    void generarClipAnimacion();
 
     PerfilParticula perfil_;
+    ClipAnimacion clip_;
     // Nombre con el que se genera el archivo (independiente del nombre del
     // perfil, que es solo la etiqueta que muestra el inspector).
     char nombreArchivo_[128] = "";
+    char nombreArchivoClip_[128] = "";
+    std::string rutaClipAbierto_;
+    std::string baseClipAbierto_;
     // Resultado de la ultima operacion (generar o cargar), para feedback en
     // la ventana misma.
     std::string mensaje_;

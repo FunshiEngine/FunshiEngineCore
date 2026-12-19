@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,8 +20,9 @@
 #define SETTINGSMUSICA_H
 
 #include "../SettingsComponent.h"
+#include "../SelectorArchivoProyecto.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/Musica.h"
+#include "../../../Objetos/Componentes/Audio/Musica.h"
 
 class AudioEngine;
 
@@ -32,16 +33,17 @@ class AudioEngine;
 // (requieren el motor inyectado por el catalogo de componentes).
 class SettingsMusica : public SettingsComponent {
 private:
-	GameObject* gameObject = nullptr;
-	AudioEngine* motor = nullptr;
+    GameObject* gameObject = nullptr;
+    AudioEngine* motor = nullptr;
+    SelectorArchivoProyecto selector_;
 
 public:
-	explicit SettingsMusica(GameObject* gameObject);
-	void setAudioEngine(AudioEngine* motor) noexcept { this->motor = motor; }
-	void showDataComponent() override;
-	Component* getComponent() override {
-		return gameObject ? gameObject->getComponent<Musica>() : nullptr;
-	}
+    explicit SettingsMusica(GameObject* gameObject);
+    void setAudioEngine(AudioEngine* motor) noexcept { this->motor = motor; }
+    void showDataComponent() override;
+    Component* getComponent() override {
+        return objetivo<Musica>(gameObject);
+    }
 };
 
 #endif // SETTINGSMUSICA_H

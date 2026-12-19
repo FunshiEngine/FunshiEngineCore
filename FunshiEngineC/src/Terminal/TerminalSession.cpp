@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,201 +16,7 @@
 
     SPDX-License-Identifier: Apache-2.0
 */
-#if defined(_WIN32)
-#define _HAS_STD_BYTE 0
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0A00
-#endif
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <poll.h>
-#include <pty.h>
-#include <signal.h>
-#include <sys/ioctl.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
-#include "TerminalSession.h"
-
-#include <algorithm>
-#include <atomic>
-#include <cerrno>
-#include <chrono>
-#include <climits>
-#include <condition_variable>
-#include <cstring>
-#include <filesystem>
-#include <mutex>
-#include <thread>
-#include <vector>
-
-namespace {
-constexpr std::size_t kMaxSalida = 1024 * 1024;
-
-// Retrocede desde 'pos' hasta encontrar el inicio de un codepoint UTF-8 válido
-// (byte que NO sea byte de continuación 0x80-0xBF). Si no hay codepoint
-// completo, devuelve 0.
-std::size_t inicioCodepointUtf8(const std::string& s, std::size_t pos) {
-    while (pos > 0 && (static_cast<unsigned char>(s[pos - 1]) & 0xC0) == 0x80) {
-        --pos;
-    }
-    return pos;
-}
-
-void agregarSalida(std::mutex& mutex, std::string& destino,
-                   const char* datos, std::size_t cantidad) {
-    std::lock_guard<std::mutex> bloqueo(mutex);
-    destino.append(datos, cantidad);
-    if (destino.size() > kMaxSalida) {
-        // Cortar alineado al inicio de un codepoint UTF-8 para no dejar
-        // bytes de continuación huérfanos que corromperían el emulador.
-        const std::size_t corteBruto = destino.size() - kMaxSalida;
-        const std::size_t corte = inicioCodepointUtf8(destino, corteBruto);
-        destino.erase(0, corte);
-    }
-}
-
-#if defined(_WIN32)
-std::wstring convertirAncho(const std::string& texto) {
-    if (texto.empty()) return {};
-    const int cantidad = MultiByteToWideChar(
-        CP_UTF8, MB_ERR_INVALID_CHARS, texto.data(),
-        static_cast<int>(texto.size()), nullptr, 0);
-    if (cantidad <= 0) return {};
-    std::wstring resultado(static_cast<std::size_t>(cantidad), L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, texto.data(),
-                        static_cast<int>(texto.size()), &resultado[0], cantidad);
-    return resultado;
-}
-#endif
-} // namespace
-
-struct TerminalSession::Impl {
-    mutable std::mutex mutexSalida;
-    std::string salida;
-    std::atomic<bool> activa{false};
-    std::thread hiloLectura;
-#if defined(_WIN32)
-    HANDLE entrada = INVALID_HANDLE_VALUE;
-    HANDLE salidaPipe = INVALID_HANDLE_VALUE;
-    HANDLE proceso = nullptr;
-    HANDLE trabajo = nullptr;
-    HPCON pseudoconsola = nullptr;
-#else
-    int terminal = -1;
-    pid_t proceso = -1;
-    // Señal de parada solicitada por detener(): el lector la usa para acotar su
-    // espera y drenar la salida final aunque la shell no muera de inmediato.
-    std::atomic<bool> parada{false};
-    // Se pone en true al salir del lector para que detener() pueda esperar el
-    // hilo con un deadline acotado en lugar de un join() potencialmente eterno.
-    std::atomic<bool> lecturaTerminada{false};
-    // true si el proceso hijo ya fue reapeado (por el lector al detectar EOF).
-    // Evita doble reap en detener().
-    std::atomic<bool> hijoReapeado{false};
-    std::mutex mutexLector;
-    std::condition_variable condicionLector;
-#endif
-
-    void leer() {
-        char bloque[4096];
-#if defined(_WIN32)
-        // Se lee hasta que el extremo de salida de ConPTY se cierre (ReadFile
-        // falla o devuelve 0 tras ClosePseudoConsole), de modo que la salida
-        // final emitida por la shell no se descarte.
-        for (;;) {
-            DWORD leidos = 0;
-            if (!ReadFile(salidaPipe, bloque, sizeof(bloque), &leidos, nullptr) ||
-                leidos == 0)
-                break;
-            agregarSalida(mutexSalida, salida, bloque, leidos);
-        }
-#else
-        // El maestro del PTY es no bloqueante; poll() acota la espera para que
-        // detener() nunca dependa de close() para despertar el read().
-        struct pollfd descriptor {};
-        descriptor.fd = terminal;
-        descriptor.events = POLLIN;
-        // Ventana de gracia: al pedir la parada, el lector sigue leyendo 500 ms
-        // mas para no descartar la salida final de la shell (la que se emite
-        // al recibir la senal de parada). El plazo se calcula aqui, en el
-        // hilo que lo usa: compartir el instante con el hilo que pide la
-        // parada lo hacia escribir por un lado y leer por otro, y ademas se
-        // fijaba antes de que existiera (la ventana nunca llegaba a aplicar).
-        std::chrono::steady_clock::time_point limiteGracia{};
-        bool graciaIniciada = false;
-        for (;;) {
-            const int listo = ::poll(&descriptor, 1, 100);
-            if (listo < 0) {
-                if (errno == EINTR) continue;
-                break;
-            }
-            if (parada.load(std::memory_order_acquire)) {
-                if (!graciaIniciada) {
-                    limiteGracia = std::chrono::steady_clock::now() +
-                                   std::chrono::milliseconds(500);
-                    graciaIniciada = true;
-                }
-                if (std::chrono::steady_clock::now() >= limiteGracia) {
-                    drenarResto(bloque, sizeof(bloque));
-                    break;
-                }
-            }
-            if (listo == 0) continue;
-            if (!(descriptor.revents & (POLLIN | POLLHUP | POLLERR))) continue;
-            const ssize_t leidos = ::read(terminal, bloque, sizeof(bloque));
-            if (leidos > 0) {
-                agregarSalida(mutexSalida, salida, bloque,
-                              static_cast<std::size_t>(leidos));
-            } else if (leidos < 0 && errno == EINTR) {
-                continue;
-            } else if (leidos < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                continue;
-            } else {
-                // EOF o error terminal: reapear el hijo para evitar zombie
-                if (proceso > 0) {
-                    int estado = 0;
-                    const pid_t reaped = waitpid(proceso, &estado, WNOHANG);
-                    // Solo se marca como reapeado si el hijo termino de verdad:
-                    // waitpid devuelve 0 cuando el hijo sigue vivo (aun no
-                    // fue reapeado) y -1 si ya no es hijo nuestro. Marcarlo
-                    // en cualquiera de los dos casos dejaba el proceso como
-                    // zombie para siempre.
-                    if (reaped == proceso)
-                        hijoReapeado.store(true, std::memory_order_release);
-                }
-                break;
-            }
-        }
-#endif
-        activa.store(false, std::memory_order_release);
-#if !defined(_WIN32)
-        lecturaTerminada.store(true, std::memory_order_release);
-        condicionLector.notify_all();
-#endif
-    }
-
-#if !defined(_WIN32)
-    void drenarResto(char* bloque, std::size_t tam) {
-        for (;;) {
-            const ssize_t leidos = ::read(terminal, bloque, tam);
-            if (leidos > 0) {
-                agregarSalida(mutexSalida, salida, bloque,
-                              static_cast<std::size_t>(leidos));
-            } else if (leidos < 0 && errno == EINTR) {
-                continue;
-            } else {
-                break;
-            }
-        }
-    }
-#endif
-};
+#include "TerminalSessionDetalle.h"
 
 TerminalSession::TerminalSession() : impl_(std::make_unique<Impl>()) {}
 
@@ -298,14 +104,64 @@ bool TerminalSession::iniciar(const std::string& shell,
         if (shell == "cmd.exe") linea += L" /Q";
         else if (shell == "powershell.exe") linea += L" -NoLogo -NoExit";
         else if (shell == "pwsh.exe") linea += L" -NoLogo -NoExit";
+        // Construir bloque de entorno Unicode heredado (ordenado por nombre
+        // sin distinguir mayusculas, como exige CreateProcessW) garantizando
+        // TERM=xterm-256color y COLORTERM=truecolor para TUIs modernas.
+        std::vector<wchar_t> bloqueEntorno;
+        if (LPWCH rawEnv = GetEnvironmentStringsW()) {
+            std::vector<std::wstring> entradas;
+            bool tieneTerm = false;
+            bool tieneColorTerm = false;
+            for (const wchar_t* p = rawEnv; *p != L'\0'; p += wcslen(p) + 1) {
+                std::wstring entrada(p);
+                auto empiezaIgualI = [&](const wchar_t* prefijo) {
+                    const std::size_t n = wcslen(prefijo);
+                    return entrada.size() >= n && _wcsnicmp(entrada.c_str(), prefijo, n) == 0;
+                };
+                if (empiezaIgualI(L"TERM=")) {
+                    entrada = L"TERM=xterm-256color";
+                    tieneTerm = true;
+                } else if (empiezaIgualI(L"COLORTERM=")) {
+                    entrada = L"COLORTERM=truecolor";
+                    tieneColorTerm = true;
+                }
+                entradas.push_back(std::move(entrada));
+            }
+            FreeEnvironmentStringsW(rawEnv);
+            if (!tieneTerm) entradas.emplace_back(L"TERM=xterm-256color");
+            if (!tieneColorTerm) entradas.emplace_back(L"COLORTERM=truecolor");
+            std::sort(entradas.begin(), entradas.end(),
+                      [](const std::wstring& a, const std::wstring& b) {
+                          auto nombre = [](const std::wstring& s) -> std::wstring {
+                              const std::size_t eq = s.find(L'=', s.empty() ? 0 : 1);
+                              return eq == std::wstring::npos ? s : s.substr(0, eq);
+                          };
+                          return _wcsicmp(nombre(a).c_str(), nombre(b).c_str()) < 0;
+                      });
+            for (const std::wstring& e : entradas) {
+                bloqueEntorno.insert(bloqueEntorno.end(), e.begin(), e.end());
+                bloqueEntorno.push_back(L'\0');
+            }
+            bloqueEntorno.push_back(L'\0');
+        }
         STARTUPINFOEXW inicio{};
         inicio.StartupInfo.cb = sizeof(inicio);
+        // STARTF_USESTDHANDLES con handles nulos evita que la shell herede los
+        // pipes redirigidos del proceso padre (p. ej. freopen de logs o CTest)
+        // y fuerza que stdin/stdout/stderr se enlacen al ConPTY.
+        inicio.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        inicio.StartupInfo.hStdInput = nullptr;
+        inicio.StartupInfo.hStdOutput = nullptr;
+        inicio.StartupInfo.hStdError = nullptr;
         inicio.lpAttributeList = atributos;
         PROCESS_INFORMATION info{};
+        const DWORD flagsCreacion =
+            EXTENDED_STARTUPINFO_PRESENT |
+            (bloqueEntorno.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT);
         const BOOL iniciado = CreateProcessW(
-            nullptr, &linea[0], nullptr, nullptr, FALSE,
-            EXTENDED_STARTUPINFO_PRESENT, nullptr, directorioAncho.c_str(),
-            &inicio.StartupInfo, &info);
+            nullptr, &linea[0], nullptr, nullptr, FALSE, flagsCreacion,
+            bloqueEntorno.empty() ? nullptr : bloqueEntorno.data(),
+            directorioAncho.c_str(), &inicio.StartupInfo, &info);
         DeleteProcThreadAttributeList(atributos);
         if (!iniciado) {
             error = "No se pudo iniciar la shell solicitada";
@@ -342,7 +198,7 @@ bool TerminalSession::iniciar(const std::string& shell,
     impl_->entrada = entradaEscritura;
     impl_->salidaPipe = salidaLectura;
     impl_->activa.store(true, std::memory_order_release);
-    impl_->hiloLectura = std::thread([this] { impl_->leer(); });
+    impl_->hiloLectura = std::thread([this, salidaLectura] { impl_->leer(salidaLectura); });
     return true;
 
 fallo_windows:
@@ -356,6 +212,7 @@ fallo_windows:
     }
     return false;
 #else
+    ignorarSigpipeUnaVez();
     if (::access(shell.c_str(), X_OK) != 0) {
         error = "La shell seleccionada no está instalada: " + shell;
         return false;
@@ -365,187 +222,119 @@ fallo_windows:
         std::min(columnas, static_cast<unsigned>(USHRT_MAX)));
     tamano.ws_row = static_cast<unsigned short>(
         std::min(filas, static_cast<unsigned>(USHRT_MAX)));
-    const pid_t hijo = forkpty(&impl_->terminal, nullptr, nullptr, &tamano);
-    if (hijo < 0) {
+
+    // Usar openpty() + fork() limpio en lugar de forkpty(): en un proceso
+    // multihilo (OpenGL, MiniAudio, JVM, watchers) el hijo SOLO puede ejecutar
+    // llamadas async-signal-safe, debe cerrar FDs heredados y resetear señales.
+    int maestro = -1;
+    int esclavo = -1;
+    if (::openpty(&maestro, &esclavo, nullptr, nullptr, &tamano) != 0) {
         error = "No se pudo crear el pseudo-terminal: " +
                 std::string(std::strerror(errno));
         return false;
     }
+    ::fcntl(maestro, F_SETFD, FD_CLOEXEC);
+    ::fcntl(esclavo, F_SETFD, FD_CLOEXEC);
+
+    // Preparar argv y envp ANTES de fork() (ninguna asignacion en el hijo).
+    std::vector<std::string> entorno;
+    bool tieneTerm = false;
+    bool tieneColorTerm = false;
+    bool tieneLang = false;
+    if (environ) {
+        for (char** p = environ; *p != nullptr; ++p) {
+            std::string e(*p);
+            if (e.rfind("TERM=", 0) == 0) {
+                e = "TERM=xterm-256color";
+                tieneTerm = true;
+            } else if (e.rfind("COLORTERM=", 0) == 0) {
+                e = "COLORTERM=truecolor";
+                tieneColorTerm = true;
+            } else if (e.rfind("LANG=", 0) == 0) {
+                const std::string val = e.substr(5);
+                if (val.empty() || val == "C" || val == "POSIX") {
+                    e = "LANG=C.UTF-8";
+                }
+                tieneLang = true;
+            }
+            entorno.push_back(std::move(e));
+        }
+    }
+    if (!tieneTerm) entorno.emplace_back("TERM=xterm-256color");
+    if (!tieneColorTerm) entorno.emplace_back("COLORTERM=truecolor");
+    if (!tieneLang) entorno.emplace_back("LANG=C.UTF-8");
+
+    std::vector<char*> envPtrs;
+    envPtrs.reserve(entorno.size() + 1);
+    for (std::string& e : entorno) envPtrs.push_back(&e[0]);
+    envPtrs.push_back(nullptr);
+
+    std::string shellCopia = shell;
+    std::string flagInteractivo = "-i";
+    std::string dirCopia = directorio;
+    char* argumentos[] = {&shellCopia[0], &flagInteractivo[0], nullptr};
+
+    const long maxFdSistema = ::sysconf(_SC_OPEN_MAX);
+    const int limiteFd = (maxFdSistema > 3 && maxFdSistema < 65536)
+                             ? static_cast<int>(maxFdSistema)
+                             : 4096;
+
+    const pid_t hijo = ::fork();
+    if (hijo < 0) {
+        const int errFork = errno;
+        ::close(maestro);
+        ::close(esclavo);
+        error = "No se pudo crear el proceso de shell: " +
+                std::string(std::strerror(errFork));
+        return false;
+    }
     if (hijo == 0) {
-        if (::chdir(directorio.c_str()) != 0) _exit(126);
-        char* argumentos[] = {const_cast<char*>(shell.c_str()),
-                              const_cast<char*>("-i"), nullptr};
-        ::execvp(argumentos[0], argumentos);
+        // Solo llamadas async-signal-safe a partir de aqui.
+        const int senales[] = {SIGPIPE, SIGINT, SIGQUIT, SIGTSTP, SIGTTIN,
+                               SIGTTOU, SIGHUP, SIGCHLD, SIGTERM};
+        for (int s : senales) std::signal(s, SIG_DFL);
+
+        ::setsid();
+        ::ioctl(esclavo, TIOCSCTTY, 0);
+        ::dup2(esclavo, STDIN_FILENO);
+        ::dup2(esclavo, STDOUT_FILENO);
+        ::dup2(esclavo, STDERR_FILENO);
+        if (esclavo > STDERR_FILENO) ::close(esclavo);
+        if (maestro > STDERR_FILENO) ::close(maestro);
+
+        // Cerrar todos los FDs heredados del motor (GPU/X11/Audio/Sockets/etc.).
+        bool cerradosConRange = false;
+#if defined(SYS_close_range)
+        if (::syscall(SYS_close_range, 3u, ~0u, 0u) == 0) {
+            cerradosConRange = true;
+        }
+#endif
+        if (!cerradosConRange) {
+            for (int fd = 3; fd < limiteFd; ++fd) ::close(fd);
+        }
+
+        if (::chdir(dirCopia.c_str()) != 0) _exit(126);
+        ::execve(argumentos[0], argumentos, envPtrs.data());
         static constexpr char mensaje[] =
             "No se pudo iniciar la shell seleccionada\n";
-        ::write(STDERR_FILENO, mensaje, sizeof(mensaje) - 1);
+        const ssize_t ignorado = ::write(STDERR_FILENO, mensaje, sizeof(mensaje) - 1);
+        (void)ignorado;
         _exit(127);
     }
-    impl_->proceso = hijo;
-    const int banderas = ::fcntl(impl_->terminal, F_GETFL, 0);
-    if (banderas >= 0) ::fcntl(impl_->terminal, F_SETFL, banderas | O_NONBLOCK);
+
+    ::close(esclavo);
+    const int banderas = ::fcntl(maestro, F_GETFL, 0);
+    if (banderas >= 0) ::fcntl(maestro, F_SETFL, banderas | O_NONBLOCK);
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutexControl);
+        impl_->terminal = maestro;
+        impl_->proceso = hijo;
+    }
     impl_->parada.store(false, std::memory_order_release);
-#if !defined(_WIN32)
     impl_->lecturaTerminada.store(false, std::memory_order_release);
-#endif
     impl_->hijoReapeado.store(false, std::memory_order_release);
     impl_->activa.store(true, std::memory_order_release);
-    impl_->hiloLectura = std::thread([this] { impl_->leer(); });
+    impl_->hiloLectura = std::thread([this, maestro, hijo] { impl_->leer(maestro, hijo); });
     return true;
-#endif
-}
-
-bool TerminalSession::escribir(const std::string& texto) {
-    if (!impl_->activa.load(std::memory_order_acquire)) return false;
-#if defined(_WIN32)
-    std::size_t offset = 0;
-    while (offset < texto.size()) {
-        DWORD escritos = 0;
-        const DWORD cantidad = static_cast<DWORD>(std::min<std::size_t>(
-            texto.size() - offset, static_cast<std::size_t>(MAXDWORD)));
-        if (!WriteFile(impl_->entrada, texto.data() + offset, cantidad,
-                       &escritos, nullptr) || escritos == 0)
-            return false;
-        offset += escritos;
-    }
-    return true;
-#else
-    std::size_t offset = 0;
-    // Reintentos acotados ante EAGAIN (buffer PTY lleno). poll(POLLOUT)
-    // espera a que el descriptor esté listo para escritura.
-    constexpr int kMaxReintentosEagain = 5;
-    int reintentosEagain = 0;
-    while (offset < texto.size()) {
-        const ssize_t escritos = ::write(impl_->terminal, texto.data() + offset,
-                                         texto.size() - offset);
-        if (escritos < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                if (reintentosEagain >= kMaxReintentosEagain) return false;
-                struct pollfd fd = {impl_->terminal, POLLOUT, 0};
-                if (::poll(&fd, 1, 200) <= 0) {
-                    ++reintentosEagain;
-                    continue;
-                }
-                ++reintentosEagain;
-                continue;
-            }
-            return false;
-        }
-        if (escritos == 0) return false;
-        offset += static_cast<std::size_t>(escritos);
-        reintentosEagain = 0;
-    }
-    return true;
-#endif
-}
-
-void TerminalSession::redimensionar(unsigned columnas, unsigned filas) {
-    columnas = std::max(1u, columnas);
-    filas = std::max(1u, filas);
-#if defined(_WIN32)
-    if (impl_->pseudoconsola) {
-        const COORD tamano{static_cast<SHORT>(std::min(columnas, 32767u)),
-                           static_cast<SHORT>(std::min(filas, 32767u))};
-        ResizePseudoConsole(impl_->pseudoconsola, tamano);
-    }
-#else
-    if (impl_->terminal >= 0) {
-        struct winsize tamano{};
-        tamano.ws_col = static_cast<unsigned short>(
-            std::min(columnas, static_cast<unsigned>(USHRT_MAX)));
-        tamano.ws_row = static_cast<unsigned short>(
-            std::min(filas, static_cast<unsigned>(USHRT_MAX)));
-        ioctl(impl_->terminal, TIOCSWINSZ, &tamano);
-    }
-#endif
-}
-
-std::string TerminalSession::leerSalida() {
-    std::lock_guard<std::mutex> bloqueo(impl_->mutexSalida);
-    std::string resultado;
-    resultado.swap(impl_->salida);
-    return resultado;
-}
-
-bool TerminalSession::estaActiva() const {
-    return impl_->activa.load(std::memory_order_acquire);
-}
-
-void TerminalSession::detener() {
-#if defined(_WIN32)
-    // Cerrar la pseudoconsola hace que el extremo de salida se cierre y el
-    // hilo lector drene la salida final; no se cierra salidaPipe hasta unir el
-    // hilo para no cortar la lectura en curso.
-    if (impl_->pseudoconsola) {
-        ClosePseudoConsole(impl_->pseudoconsola);
-        impl_->pseudoconsola = nullptr;
-    }
-    if (impl_->entrada != INVALID_HANDLE_VALUE) {
-        CloseHandle(impl_->entrada);
-        impl_->entrada = INVALID_HANDLE_VALUE;
-    }
-    if (impl_->hiloLectura.joinable()) impl_->hiloLectura.join();
-    if (impl_->salidaPipe != INVALID_HANDLE_VALUE) {
-        CloseHandle(impl_->salidaPipe);
-        impl_->salidaPipe = INVALID_HANDLE_VALUE;
-    }
-    impl_->activa.store(false, std::memory_order_release);
-    if (impl_->proceso) {
-        if (WaitForSingleObject(impl_->proceso, 2000) == WAIT_TIMEOUT &&
-            impl_->trabajo) {
-            TerminateJobObject(impl_->trabajo, 1);
-            WaitForSingleObject(impl_->proceso, INFINITE);
-        }
-        CloseHandle(impl_->proceso);
-        impl_->proceso = nullptr;
-    }
-    if (impl_->trabajo) {
-        CloseHandle(impl_->trabajo);
-        impl_->trabajo = nullptr;
-    }
-#else
-    // Pedir la parada y colgar el grupo de la shell. Si la shell muere, el
-    // lector drena la salida final hasta el cierre del esclavo; si la ignora
-    // y sigue emitiendo, la ventana absoluta de gracia lo saca igual.
-    impl_->parada.store(true, std::memory_order_release);
-    impl_->condicionLector.notify_all();
-    if (impl_->proceso > 0) kill(-impl_->proceso, SIGHUP);
-    {
-        std::unique_lock<std::mutex> bloqueo(impl_->mutexLector);
-        impl_->condicionLector.wait_for(
-            bloqueo, std::chrono::seconds(5),
-            [this] { return impl_->lecturaTerminada.load(std::memory_order_acquire); });
-    }
-    if (!impl_->lecturaTerminada.load(std::memory_order_acquire)) {
-        if (impl_->proceso > 0) kill(-impl_->proceso, SIGKILL);
-        std::unique_lock<std::mutex> bloqueo(impl_->mutexLector);
-        impl_->condicionLector.wait_for(
-            bloqueo, std::chrono::seconds(5),
-            [this] { return impl_->lecturaTerminada.load(std::memory_order_acquire); });
-    }
-    if (impl_->hiloLectura.joinable()) impl_->hiloLectura.join();
-    if (impl_->terminal >= 0) {
-        ::close(impl_->terminal);
-        impl_->terminal = -1;
-    }
-    if (impl_->proceso > 0) {
-        // Evitar doble reap: si el lector ya lo reapeo, solo marcar. El lector
-        // solo marca cuando waitpid devolvio el pid, asi que aqui el hijo
-        // sigue vivo o ya no es hijo nuestro (ECHILD).
-        if (!impl_->hijoReapeado.load(std::memory_order_acquire)) {
-            int estado = 0;
-            pid_t resultado = waitpid(impl_->proceso, &estado, WNOHANG);
-            if (resultado == 0) {
-                // El hijo sigue vivo: se mata al grupo y se espera a que
-                // termine, para no dejar un zombie.
-                kill(-impl_->proceso, SIGKILL);
-                while (waitpid(impl_->proceso, &estado, 0) < 0 && errno == EINTR) {
-                }
-            }
-        }
-        impl_->proceso = -1;
-    }
-    impl_->activa.store(false, std::memory_order_release);
 #endif
 }

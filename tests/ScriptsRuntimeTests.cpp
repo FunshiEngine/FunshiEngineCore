@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,41 +16,18 @@
 
     SPDX-License-Identifier: Apache-2.0
 */
-// Prueba de punta a punta del runtime de scripts: escribe un fuente C++ en un
-// directorio temporal, lo compila con el BackendCpp a .so, lo carga con
-// dlopen, inyecta valores SerializeField, ejecuta onInicio/onActualizar/onStop
-// y valida el hot reload (recompilacion al cambiar el fuente + mtime) y la
-// carga de un segundo componente sobre el MISMO fuente (reutiliza el
-// artefacto al dia sin volver a enlazar).
-// Si no hay compilador C++ en el entorno el test sale con SKIP (77) para que
-// CI de maquinas minimalistas no lo marque como fallo.
+#include "ScriptsRuntimeTestsDetalle.h"
 
-#include <cstdio>
-#include <cstdlib>
-#include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <iostream>
-#include <string>
-#include <thread>
-#include <vector>
+namespace ScriptsRuntimeTestsDetalle {
 
-#include "TempPruebas.h"
-#include "../FunshiEngineC/src/Behaviour/Backends/BackendCpp.h"
-#include "../FunshiEngineC/src/Behaviour/Backends/ComandoCompilacionCpp.h"
-#include "../FunshiEngineC/src/Behaviour/Backends/SondeoToolchain.h"
-#include "../FunshiEngineC/src/Behaviour/Reflection/BehaviourReflection.h"
-#include "../FunshiEngineC/src/Behaviour/ScriptRuntime.h"
-#include "../FunshiEngineC/src/Diagnosticos/RegistroDiagnosticos.h"
+int total = 0;
+int fallos = 0;
 
-// Stub de MotorScript::tablaApi(): en el motor real lo implementa
-// ScriptGameObject.cpp (necesita GameObject completo); el test solo verifica
-// que el backend entrega una tabla no nula a la fabrica. Vive fuera de
-// cualquier guard de plataforma: BackendCpp.cpp (que lo referencia) se
-// compila en todas, y el main tampoco se salta por SO sino por familia de
-// toolchain (ver abajo).
+}  // namespace ScriptsRuntimeTestsDetalle
+using namespace ScriptsRuntimeTestsDetalle;
+
 namespace MotorScript {
+
 const ApiScriptGameObject* tablaApi() {
     static const ApiScriptGameObject tabla = {
         /* .nombre           = */ [](const void*) { return "stub"; },
@@ -95,33 +72,126 @@ const ApiScriptGameObject* tablaApi() {
         /* .fijarFreezeRotacion = */ [](void*, bool, bool, bool) {
             return false;
         },
-        /* .version = */ 5,
+        /* --- v6 (runtime v14) --- */
+        /* .emisorActivo = */ [](const void*) { return false; },
+        /* .emisorEstablecerActivo = */ [](void*, bool) { return false; },
+        /* .emisorFijarTasa = */ [](void*, int) { return false; },
+        /* .emisorEmitirRafaga = */ [](void*, int) { return false; },
+        /* .animador2DFijarRango = */ [](void*, int, int, float, bool) {
+            return false;
+        },
+        /* .animador2DReproducir = */ [](void*, bool) { return false; },
+        /* .animador2DReiniciar = */ [](void*) { return false; },
+        /* .spriteFijarTinte = */ [](void*, float, float, float, float) {
+            return false;
+        },
+        /* .spriteFijarFlipX = */ [](void*, bool) { return false; },
+        /* .estaActivo = */ [](const void*) { return true; },
+        /* .fijarActivo = */ [](void*, bool) {},
+        /* .materialFijarDifuso = */ [](void*, float, float, float) {
+            return false;
+        },
+        /* .materialFijarEmision = */ [](void*, float, float, float) {
+            return false;
+        },
+        /* --- v7 (runtime v15) --- */
+        /* .animadorClip = */ [](void*, const char*) { return false; },
+        /* .animadorReproducir = */ [](void*) { return false; },
+        /* .animadorPausar = */ [](void*) { return false; },
+        /* .animadorReiniciar = */ [](void*) { return false; },
+        /* --- v8 (runtime v16) --- */
+        /* .esqueletoReproducirClip = */ [](void*, const char*, float, bool) {
+            return false;
+        },
+        /* .esqueletoFijarVelocidad = */ [](void*, float) { return false; },
+        /* .esqueletoPausar = */ [](void*) { return false; },
+        /* .esqueletoReanudar = */ [](void*) { return false; },
+        /* --- v9 (runtime v17) --- */
+        /* .camaraFijarFov = */ [](void*, float) { return false; },
+        /* .camaraObtenerFov = */ [](const void*) { return 0.0f; },
+        /* --- v10 (runtime v18) --- */
+        /* .materialRegionFijarDifuso = */ [](void*, const char*, float, float, float) { return false; },
+        /* .materialRegionFijarEmision = */ [](void*, const char*, float, float, float) { return false; },
+        /* --- v11 (runtime v20) --- */
+        /* .terrenoObtenerAltura = */ [](const void*, float, float) { return 0.0f; },
+        /* .terrenoObtenerNormal = */ [](const void*, float, float, float*, float*, float*) { return false; },
+        /* .terrenoEsHueco = */ [](const void*, float, float) { return false; },
+        /* .terrenoObtenerCapaDominante = */ [](const void*, float, float) { return -1; },
+        /* .spriteFijarTextura = */ [](void*, const char*) { return false; },
+        /* --- v12 (runtime v23) --- */
+        /* .animSetBool = */ [](void*, const char*, bool) { return false; },
+        /* .animSetInt = */ [](void*, const char*, int) { return false; },
+        /* .animSetFloat = */ [](void*, const char*, float) { return false; },
+        /* .animTrigger = */ [](void*, const char*) { return false; },
+        /* .animEstadoActual = */ [](const void*) { return ""; },
+        /* .version = */ 12,
     };
     return &tabla;
 }
-} // namespace MotorScript
 
-using namespace ReflejoScripts;
+// Solo las tareas (v20), la red (v14 y v21), los avisos de escena y los datos
+// de la partida (v22) son reales:
+// los prueban los scripts de tareas y de red de punta a punta. El resto de los
+// servicios queda nulo.
+const ScriptServices* tablaServicios() {
+    static const ScriptServices servicios = [] {
+        ScriptServices s{};
+        s.tareaEnSegundoPlano = &serviciosTareaEnSegundoPlano;
+        s.tareaEnHiloPrincipal = &serviciosTareaEnHiloPrincipal;
+        s.tareaDespues = &serviciosTareaDespues;
+        s.tareaCancelar = &serviciosTareaCancelar;
+        s.tareaCancelada = &serviciosTareaCancelada;
+        s.esHiloPrincipal = &serviciosEsHiloPrincipal;
+        s.redIniciarHost = &serviciosRedIniciarHost;
+        s.redConectar = &serviciosRedConectar;
+        s.redCerrar = &serviciosRedCerrar;
+        s.redEstado = &serviciosRedEstado;
+        s.redMiPeerId = &serviciosRedMiPeerId;
+        s.redCantidadPeers = &serviciosRedCantidadPeers;
+        s.redEnviar = &serviciosRedEnviar;
+        s.redRecibir = &serviciosRedRecibir;
+        s.redIniciarServidor = &serviciosRedIniciarServidor;
+        s.redConectarA = &serviciosRedConectarA;
+        s.redExpulsar = &serviciosRedExpulsar;
+        s.redJugadores = &serviciosRedJugadores;
+        s.redPing = &serviciosRedPing;
+        s.redPerdida = &serviciosRedPerdida;
+        s.redUltimoMotivo = &serviciosRedUltimoMotivo;
+        s.redEnviarMensaje = &serviciosRedEnviarMensaje;
+        s.redRecibirMensaje = &serviciosRedRecibirMensaje;
+        s.redSuscribir = &serviciosRedSuscribir;
+        s.redDesuscribir = &serviciosRedDesuscribir;
+        s.escenaSuscribir = &serviciosEscenaSuscribir;
+        s.escenaDesuscribir = &serviciosEscenaDesuscribir;
+        s.redCambiarEscenaParaTodos = &serviciosRedCambiarEscenaParaTodos;
+        s.partidaFijarNumero = &serviciosPartidaFijarNumero;
+        s.partidaFijarTexto = &serviciosPartidaFijarTexto;
+        s.partidaFijarLogico = &serviciosPartidaFijarLogico;
+        s.partidaFijarJson = &serviciosPartidaFijarJson;
+        s.partidaTipo = &serviciosPartidaTipo;
+        s.partidaNumero = &serviciosPartidaNumero;
+        s.partidaTexto = &serviciosPartidaTexto;
+        s.partidaLogico = &serviciosPartidaLogico;
+        s.partidaJson = &serviciosPartidaJson;
+        s.partidaBorrar = &serviciosPartidaBorrar;
+        s.partidaLimpiar = &serviciosPartidaLimpiar;
+        s.partidaCantidad = &serviciosPartidaCantidad;
+        s.partidaClave = &serviciosPartidaClave;
+        s.partidaGuardar = &serviciosPartidaGuardar;
+        s.partidaCargar = &serviciosPartidaCargar;
+        s.version = 22;
+        return s;
+    }();
+    return &servicios;
+}
 
-int total = 0;
-int fallos = 0;
+}  // namespace MotorScript
 
-static bool casiIgual(float a, float b) {
+bool casiIgual(float a, float b) {
     return std::fabs(a - b) < 1e-5f;
 }
 
-#define CHECK(cond, msg)                                                       \
-    do {                                                                       \
-        ++total;                                                               \
-        if (!(cond)) {                                                         \
-            ++fallos;                                                          \
-            std::cout << "  [FALLO] " << msg << std::endl;                     \
-        }                                                                      \
-    } while (0)
-
-namespace fs = std::filesystem;
-
-static std::string fuenteScript(const std::string& clase) {
+std::string fuenteScript(const std::string& clase) {
     return
         "#include \"Behaviour/IScriptBehaviour.h\"\n"
         "\n"
@@ -165,7 +235,154 @@ static std::string fuenteScript(const std::string& clase) {
         "}\n";
 }
 
-static bool hayCompilador() {
+std::string fuenteScriptTareas(const std::string& clase) {
+    return
+        "#include \"Behaviour/IScriptBehaviour.h\"\n"
+        "#include <memory>\n"
+        "\n"
+        "class FUNSHI_NOMBRE_CLASE : public IScriptBehaviour {\n"
+        "public:\n"
+        "    int resultado = 0;\n"
+        "    int hilos = 0;\n"
+        "    int esperas = 0;\n"
+        "\n"
+        "    REFLECT_INICIO(FUNSHI_NOMBRE_CLASE)\n"
+        "        REFLECT_CAMPO(resultado)\n"
+        "        REFLECT_CAMPO(hilos)\n"
+        "        REFLECT_CAMPO(esperas)\n"
+        "    REFLECT_FIN\n"
+        "\n"
+        "    void onStart(GameObject*) override {\n"
+        "        // El trabajo solo toca su estado; los campos se escriben en\n"
+        "        // alTerminar, ya en el hilo principal.\n"
+        "        struct Estado { int suma = 0; bool otroHilo = false; };\n"
+        "        auto estado = std::make_shared<Estado>();\n"
+        "        enSegundoPlano(\n"
+        "            [this, estado] {\n"
+        "                for (int i = 1; i <= 100; ++i) estado->suma += i;\n"
+        "                estado->otroHilo = !esHiloPrincipal();\n"
+        "            },\n"
+        "            [this, estado] {\n"
+        "                resultado = estado->suma;\n"
+        "                hilos = (estado->otroHilo ? 1 : 0) +\n"
+        "                        (esHiloPrincipal() ? 10 : 0);\n"
+        "            });\n"
+        "        despues(0.05f, [this] { esperas += 1; });\n"
+        "        despues(1000.0f, [this] { esperas += 100; });\n"
+        "    }\n"
+        "    void onUpdate(GameObject*, float) override {}\n"
+        "\n"
+        "    std::vector<::ReflejoScripts::DefCampo>\n"
+        "    camposReflejados() const override { return reflexion(); }\n"
+        "};\n"
+        "\n"
+        "extern \"C\" IScriptBehaviour* FUNSHI_CREAR_COMPORTAMIENTO(\n"
+        "    const MotorScript::ApiScriptGameObject* api) {\n"
+        "    (void)api;\n"
+        "    return new FUNSHI_NOMBRE_CLASE();\n"
+        "}\n";
+}
+
+std::string fuenteScriptRed(const std::string& clase) {
+    return
+        "#include \"Behaviour/IScriptBehaviour.h\"\n"
+        "\n"
+        "class FUNSHI_NOMBRE_CLASE : public IScriptBehaviour {\n"
+        "public:\n"
+        "    int conectados = 0;\n"
+        "    int recibidos = 0;\n"
+        "    int ultimo = 0;\n"
+        "    int rechazados = 0;\n"
+        "\n"
+        "    REFLECT_INICIO(FUNSHI_NOMBRE_CLASE)\n"
+        "        REFLECT_CAMPO(conectados)\n"
+        "        REFLECT_CAMPO(recibidos)\n"
+        "        REFLECT_CAMPO(ultimo)\n"
+        "        REFLECT_CAMPO(rechazados)\n"
+        "    REFLECT_FIN\n"
+        "\n"
+        "    void onStart(GameObject*) override {\n"
+        "        using namespace MotorScript;\n"
+        "        red().alPedirEntrada([this](int, const std::string& texto) {\n"
+        "            if (texto == \"malo\") { ++rechazados; return false; }\n"
+        "            return true;\n"
+        "        });\n"
+        "        red().alConectarJugador([this](int) { ++conectados; });\n"
+        "        red().alRecibir(\"hola\", [this](int jugador, LectorMensaje& m) {\n"
+        "            ++recibidos;\n"
+        "            ultimo = m.entero();\n"
+        "            EscritorMensaje r;\n"
+        "            r.entero(ultimo * 2).texto(\"eco\");\n"
+        "            red().enviar(jugador, \"eco\", r);\n"
+        "        });\n"
+        "        red().iniciarServidor(0, 4, \"sala\");\n"
+        "    }\n"
+        "    void onUpdate(GameObject*, float) override {}\n"
+        "\n"
+        "    std::vector<::ReflejoScripts::DefCampo>\n"
+        "    camposReflejados() const override { return reflexion(); }\n"
+        "};\n"
+        "\n"
+        "extern \"C\" IScriptBehaviour* FUNSHI_CREAR_COMPORTAMIENTO(\n"
+        "    const MotorScript::ApiScriptGameObject* api) {\n"
+        "    (void)api;\n"
+        "    return new FUNSHI_NOMBRE_CLASE();\n"
+        "}\n";
+}
+
+std::string fuenteScriptEscenas(const std::string& clase) {
+    return
+        "#include \"Behaviour/IScriptBehaviour.h\"\n"
+        "\n"
+        "class FUNSHI_NOMBRE_CLASE : public IScriptBehaviour {\n"
+        "public:\n"
+        "    int cargas = 0;\n"
+        "    int descargas = 0;\n"
+        "    int vidas = 0;\n"
+        "    int tipoInventario = 0;\n"
+        "    int porDefectoBien = 0;\n"
+        "    int anteriorBien = 0;\n"
+        "\n"
+        "    REFLECT_INICIO(FUNSHI_NOMBRE_CLASE)\n"
+        "        REFLECT_CAMPO(cargas)\n"
+        "        REFLECT_CAMPO(descargas)\n"
+        "        REFLECT_CAMPO(vidas)\n"
+        "        REFLECT_CAMPO(tipoInventario)\n"
+        "        REFLECT_CAMPO(porDefectoBien)\n"
+        "        REFLECT_CAMPO(anteriorBien)\n"
+        "    REFLECT_FIN\n"
+        "\n"
+        "    void onStart(GameObject*) override {\n"
+        "        escenas().alCargarEscena([this](const std::string& escena,\n"
+        "                                        const std::string& anterior) {\n"
+        "            ++cargas;\n"
+        "            anteriorBien = escena == \"Nivel 2\" && anterior == \"Nivel 1\";\n"
+        "        });\n"
+        "        escenas().alDescargarEscena([this](const std::string&, const std::string&) {\n"
+        "            ++descargas;\n"
+        "            partida().fijar(\"salio\", true);\n"
+        "        });\n"
+        "        partida().fijar(\"vidas\", 3);\n"
+        "        partida().fijarJson(\"inventario\", \"{\\\"llaves\\\":2}\");\n"
+        "        vidas = static_cast<int>(partida().numero(\"vidas\"));\n"
+        "        tipoInventario = static_cast<int>(partida().tipo(\"inventario\"));\n"
+        "        porDefectoBien = partida().texto(\"nombre\", \"nadie\") == \"nadie\" &&\n"
+        "                         partida().claves().size() == 2;\n"
+        "    }\n"
+        "    void onUpdate(GameObject*, float) override {}\n"
+        "\n"
+        "    std::vector<::ReflejoScripts::DefCampo>\n"
+        "    camposReflejados() const override { return reflexion(); }\n"
+        "};\n"
+        "\n"
+        "extern \"C\" IScriptBehaviour* FUNSHI_CREAR_COMPORTAMIENTO(\n"
+        "    const MotorScript::ApiScriptGameObject* api) {\n"
+        "    (void)api;\n"
+        "    return new FUNSHI_NOMBRE_CLASE();\n"
+        "}\n";
+}
+
+bool hayCompilador() {
     const char* cxx = std::getenv("FUNSHI_CXX");
     const std::string ruta = cxx && *cxx ? cxx : FUNSHI_CXX_COMPILER;
     // Sondeo SIN shell (H-3 nivel 2): Proceso::ejecutar tira el output al
@@ -182,13 +399,13 @@ static bool hayCompilador() {
     return SondeoToolchain::sondear(ruta, flag);
 }
 
-static void escribirFuente(const std::string& ruta,
+void escribirFuente(const std::string& ruta,
                            const std::string& contenido) {
     std::ofstream f(ruta);
     f << contenido;
 }
 
-static void tocarFuente(const std::string& ruta) {
+void tocarFuente(const std::string& ruta) {
     std::error_code ec;
     auto t = fs::last_write_time(ruta, ec);
     if (!ec) fs::last_write_time(ruta, t + std::chrono::seconds(5), ec);
@@ -197,7 +414,7 @@ static void tocarFuente(const std::string& ruta) {
 
 // Fija o quita una variable de entorno de forma portable: POSIX usa setenv /
 // unsetenv y Windows _putenv_s. El valor nullptr borra la variable.
-static void fijarVariable(const char* nombre, const char* valor) {
+void fijarVariable(const char* nombre, const char* valor) {
 #if defined(_WIN32)
     _putenv_s(nombre, valor ? valor : "");
 #else
@@ -206,304 +423,4 @@ static void fijarVariable(const char* nombre, const char* valor) {
     else
         unsetenv(nombre);
 #endif
-}
-
-int main() {
-    // El skip es por FAMILIA de toolchain, no por SO (H-14): con MSVC el
-    // compilador necesita el entorno de Visual Studio (vcvars: INCLUDE, LIB,
-    // link.exe), asi que desde un shell normal no hay forma de correrlo. Con
-    // GCC/Clang el test corre en cualquier plataforma, Windows incluido
-    // (MinGW): la familia decide los flags, no el sistema operativo.
-    if (CompilacionCpp::familiaCompilador() == CompilacionCpp::Familia::Msvc) {
-        std::cout << "scripts-runtime-tests: SKIP (toolchain MSVC: requiere "
-                     "el entorno de Visual Studio)."
-                  << std::endl;
-        return 77;
-    }
-    if (!hayCompilador()) {
-        std::cout << "scripts-runtime-tests: SKIP (no hay compilador C++)."
-                  << std::endl;
-        return 77;
-    }
-
-    // 1. Escribir el fuente en un directorio temporal (unico por proceso,
-    // limpieza automatica al salir); `ec` lo usan los remove_all posteriores.
-    TempPruebas::CarpetaPrueba carpetaDir("funshi_scripts_runtime_test");
-    const fs::path dir = carpetaDir.ruta();
-    std::error_code ec;
-    const std::string fuente = (dir / "MiPrueba.cpp").string();
-    std::string error;
-
-    ComportamientoCargado comportamiento;
-    const std::string clase = "MiPrueba";
-
-    // 2. Compilar y cargar por primera vez.
-    escribirFuente(fuente, fuenteScript(clase));
-    bool ok = ScriptRuntime::compilarYCargar(fuente, clase, comportamiento,
-                                             error);
-    CHECK(ok, "compilarYCargar exitoso");
-    if (ok) {
-        CHECK(comportamiento.valido(), "comportamiento valido (instancia creada)");
-        CHECK(comportamiento.lenguaje == "cpp", "lenguaje = cpp");
-        CHECK(comportamiento.campos.size() == 3,
-              "exactamente 3 campos reflejados (velocidad/vidas/pasos)");
-        CHECK(!error.empty() == false, "sin error al compilar");
-    } else {
-        std::cout << "  Error del backend: " << error << std::endl;
-        CHECK(false, "no hubo error de compilacion (ver stdout)");
-    }
-
-    if (comportamiento.valido()) {
-        // 3. Inyectar valores SerializeField y verificarlos por lectura.
-        std::vector<ValorCampo> valores = extraerCampos(comportamiento);
-        for (auto& v : valores) {
-            if (v.nombre == "velocidad") v.contenido = 7.0f;
-            if (v.nombre == "vidas") v.contenido = 9;
-        }
-        inyectarCampos(comportamiento, valores);
-
-        valores = extraerCampos(comportamiento);
-        for (const auto& v : valores) {
-            if (v.nombre == "velocidad")
-                CHECK(casiIgual(v.como<float>(), 7.0f),
-                      "velocidad inyectada = 7");
-            if (v.nombre == "vidas")
-                CHECK(v.como<int>() == 9, "vidas inyectadas = 9");
-        }
-
-        // 4. Ciclo de vida: onStart + onUpdate + onStop.
-        ScriptRuntime::llamarInicio(comportamiento, nullptr);
-        ScriptRuntime::llamarActualizar(comportamiento, nullptr, 0.016f);
-        ScriptRuntime::llamarActualizar(comportamiento, nullptr, 0.016f);
-        valores = extraerCampos(comportamiento);
-        for (const auto& v : valores) {
-            if (v.nombre == "pasos")
-                CHECK(v.como<int>() == 102, "onStart(100)+2x onUpdate(+1) = pasos 102");
-        }
-        ScriptRuntime::llamarContacto(comportamiento, nullptr, nullptr, nullptr,
-                                      TipoContacto::Inicio);
-        valores = extraerCampos(comportamiento);
-        for (const auto& v : valores)
-            if (v.nombre == "pasos")
-                CHECK(v.como<int>() == 112,
-                      "el callback de inicio de contacto llega al script C++");
-        ScriptRuntime::llamarContacto(comportamiento, nullptr, nullptr, nullptr,
-                                      TipoContacto::Persistencia);
-        ScriptRuntime::llamarContacto(comportamiento, nullptr, nullptr, nullptr,
-                                      TipoContacto::Fin);
-        valores = extraerCampos(comportamiento);
-        for (const auto& v : valores)
-            if (v.nombre == "pasos")
-                CHECK(v.como<int>() == 162,
-                      "los callbacks de persistencia y fin llegan al script C++");
-        ScriptRuntime::llamarDetener(comportamiento, nullptr);
-        valores = extraerCampos(comportamiento);
-        for (const auto& v : valores) {
-            if (v.nombre == "vidas")
-                CHECK(v.como<int>() == -1, "onStop deja vidas = -1");
-        }
-    }
-
-    // Una excepción de código de usuario queda atrapada en la frontera del
-    // backend, se publica una vez y bloquea callbacks posteriores.
-    {
-        const std::string fuenteFalla = (dir / "ScriptFalla.cpp").string();
-        std::string contenido = fuenteScript("ScriptFalla");
-        const std::string include = "#include \"Behaviour/IScriptBehaviour.h\"\n";
-        contenido.insert(include.size(), "#include <stdexcept>\n");
-        const std::string inicial = "pasos = 100;";
-        const size_t posicion = contenido.find(inicial);
-        if (posicion != std::string::npos)
-            contenido.replace(posicion, inicial.size(),
-                              "throw std::runtime_error(\"fallo callback\");");
-        escribirFuente(fuenteFalla, contenido);
-        ComportamientoCargado falla;
-        std::string errorFalla;
-        const bool cargada = ScriptRuntime::compilarYCargar(
-            fuenteFalla, "ScriptFalla", falla, errorFalla);
-        CHECK(cargada, "se carga el script que arroja desde onStart");
-        if (cargada) {
-            ScriptRuntime::llamarInicio(falla, nullptr);
-            CHECK(falla.falloRuntime && falla.callbackFallido == "onStart" &&
-                      falla.errorRuntime.find("fallo callback") !=
-                          std::string::npos,
-                  "la excepción estándar deja el fallo runtime en el callback");
-            const auto eventos = RegistroDiagnosticos::global().ultimos(20);
-            CHECK(!eventos.empty() &&
-                      eventos.back().tipoExcepcion == "SCRIPT_CALLBACK_FAILED" &&
-                      eventos.back().mensaje.find(fuenteFalla) !=
-                          std::string::npos,
-                  "la excepción del callback se publica con ruta y tipo");
-            ScriptRuntime::llamarActualizar(falla, nullptr, 0.016f);
-            CHECK(falla.falloRuntime && falla.callbackFallido == "onStart",
-                  "el callback latched no vuelve a invocarse");
-            ScriptRuntime::descargar(falla, nullptr);
-        }
-    }
-
-    {
-        const std::string fuenteFalla = (dir / "ScriptFallaNoEstandar.cpp").string();
-        std::string contenido = fuenteScript("ScriptFallaNoEstandar");
-        const std::string include = "#include \"Behaviour/IScriptBehaviour.h\"\n";
-        contenido.insert(include.size(), "#include <stdexcept>\n");
-        const std::string inicial = "pasos = 100;";
-        const size_t posicion = contenido.find(inicial);
-        if (posicion != std::string::npos)
-            contenido.replace(posicion, inicial.size(), "throw 17;");
-        escribirFuente(fuenteFalla, contenido);
-        ComportamientoCargado falla;
-        std::string errorFalla;
-        const bool cargada = ScriptRuntime::compilarYCargar(
-            fuenteFalla, "ScriptFallaNoEstandar", falla, errorFalla);
-        CHECK(cargada, "se carga el script que arroja una excepción no estándar");
-        if (cargada) {
-            ScriptRuntime::llamarInicio(falla, nullptr);
-            CHECK(falla.falloRuntime && falla.errorRuntime ==
-                      "excepcion C++ no estandar",
-                  "la excepción no estándar queda contenida en BackendCpp");
-            ScriptRuntime::descargar(falla, nullptr);
-        }
-    }
-
-    // 5. Segundo componente sobre el MISMO fuente: la cola de compilacion de
-    //    la escena lo entrega con un ComportamientoCargado vacio (estado por
-    //    componente), mientras el primero sigue cargado en este proceso. El
-    //    artefacto ya esta al dia, asi que no hay que volver a enlazarlo:
-    //    reescribir una imagen que esta cargada es un error de escritura que
-    //    el enlazador reporta como permiso denegado.
-    if (comportamiento.valido()) {
-        std::error_code ecArtefacto;
-        const auto mtimeAntes =
-            fs::last_write_time(comportamiento.artefacto, ecArtefacto);
-        CHECK(!ecArtefacto, "el artefacto del primer componente existe");
-
-        const std::string claveCacheAnterior =
-            fs::weakly_canonical(fuente).string() + "|" +
-            BackendCpp::compiladorRuta() + "|" +
-            CompilacionCpp::flagsCompilador(std::string());
-        const fs::path artefactoCacheAnterior =
-            fs::path(BackendCpp::cacheDir()) /
-            ("script_" +
-             std::to_string(std::hash<std::string>{}(claveCacheAnterior)) +
-             fs::path(comportamiento.artefacto).extension().string());
-        CHECK(artefactoCacheAnterior.string() != comportamiento.artefacto,
-              "la clave actual del cache no coincide con la version sin API");
-        if (artefactoCacheAnterior.string() != comportamiento.artefacto) {
-            std::error_code ecCopia;
-            fs::copy_file(comportamiento.artefacto, artefactoCacheAnterior,
-                          fs::copy_options::overwrite_existing, ecCopia);
-            CHECK(!ecCopia,
-                  "se puede preparar un artefacto de cache sin version API");
-            if (!ecCopia)
-                fs::last_write_time(
-                    artefactoCacheAnterior,
-                    fs::file_time_type::clock::now() +
-                        std::chrono::hours(1),
-                    ecCopia);
-        }
-
-        ComportamientoCargado segundo;
-        std::string errorSegundo;
-        const bool okSegundo = ScriptRuntime::compilarYCargar(
-            fuente, clase, segundo, errorSegundo);
-        CHECK(okSegundo, "segundo componente sobre el mismo fuente carga bien");
-        if (!okSegundo)
-            std::cout << "  Error del backend: " << errorSegundo << std::endl;
-        CHECK(segundo.valido(), "segundo comportamiento valido");
-        CHECK(segundo.artefacto != artefactoCacheAnterior.string(),
-              "un binario del cache anterior no se carga aunque este vigente");
-        if (!ecArtefacto) {
-            std::error_code ecDespues;
-            const auto mtimeDespues =
-                fs::last_write_time(comportamiento.artefacto, ecDespues);
-            CHECK(!ecDespues && mtimeDespues == mtimeAntes,
-                  "el artefacto no se volvio a escribir (sigue al dia)");
-        }
-        ScriptRuntime::descargar(segundo, nullptr);
-    }
-
-    // 6. Hot reload: reescribir el fuente agregando un campo nuevo y tocando
-    // el mtime; descargar y recargar. Los valores conocidos se conservan.
-    if (comportamiento.valido()) {
-        std::string fuente2 =
-            "#include \"Behaviour/IScriptBehaviour.h\"\n"
-            "class FUNSHI_NOMBRE_CLASE : public IScriptBehaviour {\n"
-            "public:\n"
-            "    float velocidad = 2.0f;\n"
-            "    int vidas = 3;\n"
-            "    int pasos = 0;\n"
-            "    int nuevos = 0;\n"
-            "    REFLECT_INICIO(FUNSHI_NOMBRE_CLASE)\n"
-            "        REFLECT_CAMPO(velocidad)\n"
-            "        REFLECT_CAMPO(vidas)\n"
-            "        REFLECT_CAMPO(pasos)\n"
-            "        REFLECT_CAMPO(nuevos)\n"
-            "    REFLECT_FIN\n"
-            "    void onStart(GameObject* o) override { (void)o; }\n"
-            "    void onUpdate(GameObject* o, float d) override { (void)o; (void)d; }\n"
-            "    void onStop(GameObject* o) override { (void)o; }\n"
-            "    std::vector<::ReflejoScripts::DefCampo>\n"
-            "    camposReflejados() const override { return reflexion(); }\n"
-            "};\n"
-            "extern \"C\" IScriptBehaviour* FUNSHI_CREAR_COMPORTAMIENTO(\n"
-            "    const MotorScript::ApiScriptGameObject* api) {\n"
-            "    (void)api;\n"
-            "    return new FUNSHI_NOMBRE_CLASE();\n"
-            "}\n";
-        escribirFuente(fuente, fuente2);
-        tocarFuente(fuente);
-
-        CHECK(ScriptRuntime::cambioElFuente(comportamiento),
-              "cambioElFuente detecta el mtime nuevo");
-
-        std::vector<ValorCampo> antes = extraerCampos(comportamiento);
-        ScriptRuntime::descargar(comportamiento, nullptr);
-        CHECK(!comportamiento.valido(), "descargar invalida el comportamiento");
-
-        ComportamientoCargado reload;
-        ok = ScriptRuntime::compilarYCargar(fuente, clase, reload, error);
-        CHECK(ok, "recarga tras hot reload");
-        if (ok) {
-            CHECK(reload.campos.size() == 4, "4 campos tras agregar 'nuevos'");
-            // Los valores antiguos se conservan (emparejado por nombre).
-            inyectarCampos(reload, antes);
-            std::vector<ValorCampo> despues = extraerCampos(reload);
-            for (const auto& v : despues) {
-                if (v.nombre == "velocidad")
-                    CHECK(casiIgual(v.como<float>(), 7.0f),
-                          "velocidad conservada tras hot reload");
-                if (v.nombre == "nuevos")
-                    CHECK(v.como<int>() == 0, "'nuevos' default = 0");
-            }
-            ScriptRuntime::descargar(reload, nullptr);
-        }
-    }
-
-    // 7. Cabeceras del motor ausentes: el backend avisa con su propio mensaje
-    //    en vez de lanzar el compilador contra un -I a una ruta inexistente
-    //    (que solo daria el "No such file or directory" del toolchain).
-    {
-        const std::string fuenteSinCabeceras =
-            (dir / "SinCabeceras.cpp").string();
-        escribirFuente(fuenteSinCabeceras, fuenteScript("SinCabeceras"));
-        const std::string rutaMuerta = (dir / "no_existe").string();
-        fijarVariable("FUNSHI_SRC_DIR", rutaMuerta.c_str());
-        ComportamientoCargado sinCabeceras;
-        std::string errorCabeceras;
-        const bool okSin = ScriptRuntime::compilarYCargar(
-            fuenteSinCabeceras, "SinCabeceras", sinCabeceras, errorCabeceras);
-        fijarVariable("FUNSHI_SRC_DIR", nullptr);
-        CHECK(!okSin, "sin cabeceras del motor no se compila el script");
-        CHECK(!sinCabeceras.valido(), "no queda comportamiento cargado");
-        CHECK(errorCabeceras.find("cabeceras") != std::string::npos,
-              "el aviso es del motor (habla de las cabeceras), no del "
-              "compilador");
-    }
-
-    // 8. Limpieza.
-    fs::remove_all(dir, ec);
-
-    std::cout << "ScriptsRuntime: " << total << " verificaciones, " << fallos
-              << " fallos" << std::endl;
-    return fallos == 0 ? 0 : 1;
 }

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -58,6 +58,14 @@ enum class AnclaUI : std::uint8_t {
 // Cantidad de anclajes validos: el deserializador acota con este valor para no
 // aceptar un enum corrupto.
 constexpr int kTotalAnclasUI = 9;
+
+// Alineacion horizontal del texto dentro de un widget (Etiqueta / Boton).
+enum class AlineacionTextoUI : std::uint8_t {
+    Izquierda = 0,
+    Centro = 1,
+    Derecha = 2
+};
+constexpr int kTotalAlineacionesTextoUI = 3;
 
 // Vector de dos componentes en pixeles. Estructura propia (no glm) para que el
 // modulo no dependa de las cabeceras de matematicas y se pueda compilar en el

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,7 +19,9 @@
 #ifndef REGISTRO_DIAGNOSTICOS_H
 #define REGISTRO_DIAGNOSTICOS_H
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <chrono>
 #include <filesystem>
 #include <exception>
@@ -46,8 +48,9 @@ struct EventoDiagnostico {
     std::string traza;
 };
 
-// Almacena diagnósticos estructurados en memoria y en JSON Lines. La GUI y las
-// herramientas CLI comparten el archivo bajo la raíz fija de datos del motor.
+// Almacena diagnósticos estructurados en memoria y en JSON Lines. Cada proyecto
+// tiene su propio archivo (Proyects/<P>/Memory/Diagnosticos/); sin proyecto se
+// usa el global de la raiz de datos del motor.
 class RegistroDiagnosticos {
 public:
     explicit RegistroDiagnosticos(std::filesystem::path archivo,
@@ -59,13 +62,36 @@ public:
                              std::chrono::seconds(3));
     std::vector<EventoDiagnostico> ultimos(std::size_t limite = 100) const;
     std::vector<EventoDiagnostico> todos() const;
+    // Cuenta errores (incluye criticos) y advertencias y copia solo el ultimo
+    // evento: la barra de estado lo pide en cada cuadro sin copiar la lista.
+    struct Resumen {
+        std::size_t errores = 0;
+        std::size_t advertencias = 0;
+        bool hayUltimo = false;
+        EventoDiagnostico ultimo;
+    };
+    Resumen resumen() const;
     std::filesystem::path archivo() const;
     bool limpiarTodo();
     bool insertarAntes(std::vector<EventoDiagnostico> eventos);
+    // Contador monotonico que avanza en cada cambio de eventos o archivo:
+    // evita reconstruir vistas de consola cuando no hubo diagnosticos nuevos.
+    std::uint64_t revision() const noexcept {
+        return revision_.load(std::memory_order_acquire);
+    }
+
+    // Pasa a escribir y leer en otro archivo: recarga en memoria los eventos de
+    // ese archivo. proyecto se anota en los eventos nuevos que no lo traen.
+    void cambiarArchivo(std::filesystem::path archivo, std::string proyecto = std::string());
+    // Atajo: el archivo del proyecto (o el global si nombre esta vacio).
+    void usarProyecto(const std::string& nombre);
+    std::string proyecto() const;
 
     static RegistroDiagnosticos& global();
 
     static std::filesystem::path archivoPorDefecto();
+    // Proyects/<nombre>/Memory/Diagnosticos/diagnosticos.jsonl; vacio -> global.
+    static std::filesystem::path archivoDeProyecto(const std::string& nombre);
     static std::vector<EventoDiagnostico> leerArchivo(
         const std::filesystem::path& archivo,
         std::size_t limite = 100);
@@ -74,11 +100,13 @@ public:
 
 private:
     std::filesystem::path archivo_;
+    std::string proyecto_;
     std::size_t maximoEnMemoria_;
     mutable std::mutex mutex_;
     std::vector<EventoDiagnostico> eventos_;
     std::unordered_map<std::string, std::chrono::steady_clock::time_point>
         ultimoPorClave_;
+    std::atomic<std::uint64_t> revision_{0};
 
     bool guardarBajoBloqueo(EventoDiagnostico evento);
 };

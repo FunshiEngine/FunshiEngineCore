@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,53 +19,54 @@
 #include "SettingsLight.h"
 
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/Light.h"
+#include "../../../Objetos/Componentes/Escena/Light.h"
 #include <imgui.h>
+#include "../../Widgets/Widgets.h"
+#include "../../../Localizacion/Localizacion.h"
+
+using Localizacion::Texto;
 
 SettingsLight::SettingsLight(GameObject* gameObject)
     : SettingsComponent(demangle(typeid(Light).name())), gameObject(gameObject) {}
 
 void SettingsLight::showDataComponent() {
-	Light* light = gameObject->getComponent<Light>();
-	if (!light) return;
+    Light* light = objetivo<Light>(gameObject);
+    if (!light) return;
+    using Localizacion::tr;
 
-	ImGui::Text("===Luz===");
+    const char* tipos[] = {tr(Texto::Direccional), tr(Texto::Puntual), tr(Texto::Spot)};
+    int tipoActual = static_cast<int>(light->getType());
+    Widgets::etiqueta(tr(Texto::Tipo));
+    ImGui::SetNextItemWidth(Widgets::anchoValor());
+    if (ImGui::Combo("##tipo", &tipoActual, tipos, IM_ARRAYSIZE(tipos)))
+        light->setType(static_cast<LightType>(tipoActual));
 
-	const char* tipos[] = {"Direccional", "Puntual", "Spot"};
-	int tipoActual = static_cast<int>(light->getType());
-	if (ImGui::Combo("Tipo", &tipoActual, tipos, IM_ARRAYSIZE(tipos))) {
-		light->setType(static_cast<LightType>(tipoActual));
-	}
+    // El difuso es el color de la luz: muestra y valor hexadecimal. Ambiente y
+    // especular, solo la muestra (se editan al hacer clic).
+    float diff[3] = {light->getDiffuse()[0], light->getDiffuse()[1], light->getDiffuse()[2]};
+    if (Widgets::campoColor(tr(Texto::ColorDifuso), diff)) light->setDiffuse(diff[0], diff[1], diff[2]);
+    float amb[3] = {light->getAmbient()[0], light->getAmbient()[1], light->getAmbient()[2]};
+    if (Widgets::campoColor(tr(Texto::ColorAmbiente), amb, false))
+        light->setAmbient(amb[0], amb[1], amb[2]);
+    float spec[3] = {light->getSpecular()[0], light->getSpecular()[1], light->getSpecular()[2]};
+    if (Widgets::campoColor(tr(Texto::ColorEspecular), spec, false))
+        light->setSpecular(spec[0], spec[1], spec[2]);
 
-	float amb[3] = {light->getAmbient()[0], light->getAmbient()[1],
-	                light->getAmbient()[2]};
-	if (ImGui::ColorEdit3("Ambient", amb))
-		light->setAmbient(amb[0], amb[1], amb[2]);
+    if (light->getType() == LightType::SPOT) {
+        float cutoff = light->getSpotCutOff();
+        if (Widgets::campoFloat(tr(Texto::CorteDelCono), &cutoff, 0.2f, 1.0f, 90.0f, "%.1f°"))
+            light->setSpotCutOff(cutoff);
+    }
 
-	float diff[3] = {light->getDiffuse()[0], light->getDiffuse()[1],
-	                 light->getDiffuse()[2]};
-	if (ImGui::ColorEdit3("Diffuse", diff))
-		light->setDiffuse(diff[0], diff[1], diff[2]);
-
-	float spec[3] = {light->getSpecular()[0], light->getSpecular()[1],
-	                 light->getSpecular()[2]};
-	if (ImGui::ColorEdit3("Specular", spec))
-		light->setSpecular(spec[0], spec[1], spec[2]);
-
-	if (light->getType() != LightType::DIRECTIONAL) {
-		float constant = light->getConstant();
-		float linear = light->getLinear();
-		float quadratic = light->getQuadratic();
-		if (ImGui::SliderFloat("At. constante", &constant, 0.f, 2.f) ||
-		    ImGui::SliderFloat("At. lineal", &linear, 0.f, 1.f) ||
-		    ImGui::SliderFloat("At. cuadratica", &quadratic, 0.f, 1.f)) {
-			light->setAttenuation(constant, linear, quadratic);
-		}
-	}
-
-	if (light->getType() == LightType::SPOT) {
-		float cutoff = light->getSpotCutOff();
-		if (ImGui::SliderFloat("Corte del cono", &cutoff, 1.f, 90.f))
-			light->setSpotCutOff(cutoff);
-	}
+    if (light->getType() != LightType::DIRECTIONAL && Widgets::seccion(tr(Texto::Atenuacion))) {
+        float constante = light->getConstant();
+        float lineal = light->getLinear();
+        float cuadratica = light->getQuadratic();
+        bool cambio = false;
+        cambio |= Widgets::campoFloat(tr(Texto::AtConstante), &constante, 0.01f, 0.0f, 2.0f, "%.3f").cambio;
+        cambio |= Widgets::campoFloat(tr(Texto::AtLineal), &lineal, 0.005f, 0.0f, 1.0f, "%.3f").cambio;
+        cambio |= Widgets::campoFloat(tr(Texto::AtCuadratica), &cuadratica, 0.005f, 0.0f, 1.0f, "%.3f").cambio;
+        if (cambio) light->setAttenuation(constante, lineal, cuadratica);
+        Widgets::terminarSeccion();
+    }
 }

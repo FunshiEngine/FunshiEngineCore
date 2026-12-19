@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -40,6 +40,9 @@ public:
     // existe deja la cache vacia sin crearla.
     void recargar();
 
+    // Libera todas las entradas en cache (por nombre y por ruta).
+    void limpiar();
+
     // Crea un prefab nuevo a partir de un objeto de la escena.
     // `nombre` debe ser unico (se uniciza si existe).
     Prefab* crearPrefab(const std::string& nombre, GameObject* raiz, EditorController* editor);
@@ -47,6 +50,10 @@ public:
     // Obtiene un prefab por nombre (lo carga si no esta en cache).
     Prefab* obtener(const std::string& nombre);
 
+    // Obtiene el prefab de un archivo concreto (cache por ruta canonica). Es
+    // lo que usa el arrastre de archivos: el .prefab puede estar en cualquier
+    // carpeta del proyecto y dos prefabs pueden llamarse igual.
+    Prefab* obtenerPorRuta(const std::string& ruta);
     // Lista de nombres de prefabs disponibles.
     std::vector<std::string> listarNombres() const;
 
@@ -58,6 +65,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::unique_ptr<Prefab>> cache_;
+    std::unordered_map<std::string, std::unique_ptr<Prefab>> cachePorRuta_;
     std::string directorioPrefabs() const;
 };
 

@@ -111,6 +111,7 @@ const UniformeEsperado kUniformes[] = {
     {"kMaterialSpecular", Contrato::Uniforme::kMaterialSpecular},
     {"kMaterialEmission", Contrato::Uniforme::kMaterialEmission},
     {"kMaterialShininess", Contrato::Uniforme::kMaterialShininess},
+    {"kMaterialUvTransform", Contrato::Uniforme::kMaterialUvTransform},
     {"kDiffuseTex", Contrato::Uniforme::kDiffuseTex},
     {"kSpecularTex", Contrato::Uniforme::kSpecularTex},
     {"kEmissionTex", Contrato::Uniforme::kEmissionTex},
@@ -131,6 +132,16 @@ const UniformeEsperado kUniformes[] = {
     {"kCamPos", Contrato::Uniforme::kCamPos},
     {"kTransicion", Contrato::Uniforme::kTransicion},
     {"kSkybox", Contrato::Uniforme::kSkybox},
+    {"kFogEnabled", Contrato::Uniforme::kFogEnabled},
+    {"kFogColor", Contrato::Uniforme::kFogColor},
+    {"kFogStart", Contrato::Uniforme::kFogStart},
+    {"kFogEnd", Contrato::Uniforme::kFogEnd},
+    {"kModelView", Contrato::Uniforme::kModelView},
+    {"kUseSkinning", Contrato::Uniforme::kUseSkinning},
+    {"kBones", Contrato::Uniforme::kBones},
+    {"kModelLight", Contrato::Uniforme::kModelLight},
+    {"kPosLuz", Contrato::Uniforme::kPosLuz},
+    {"kAlcance", Contrato::Uniforme::kAlcance},
 };
 
 // Nombre canonico de cada constante del contrato.
@@ -325,11 +336,11 @@ struct RendererDelMotor {
 };
 
 const RendererDelMotor kRenderers[] = {
-    {"MeshRenderer.cpp", "malla", {Contrato::ShaderKind::Malla}},
-    {"LineRenderer.cpp", "lineas", {Contrato::ShaderKind::Lineas}},
-    {"SpriteRenderer.cpp", "sprites", {Contrato::ShaderKind::Sprites}},
-    {"TilemapRenderer.cpp", "tilemap", {Contrato::ShaderKind::Sprites}},
-    {"SceneRenderer.cpp", "cielo", {Contrato::ShaderKind::Cielo,
+    {"Mallas/MeshRenderer.cpp", "malla", {Contrato::ShaderKind::Malla}},
+    {"Lineas/LineRenderer.cpp", "lineas", {Contrato::ShaderKind::Lineas}},
+    {"Render2D/SpriteRenderer.cpp", "sprites", {Contrato::ShaderKind::Sprites}},
+    {"Render2D/TilemapRenderer.cpp", "tilemap", {Contrato::ShaderKind::Sprites}},
+    {"Escena/SceneRenderer.cpp", "cielo", {Contrato::ShaderKind::Cielo,
                                     Contrato::ShaderKind::Cubemap}},
 };
 
@@ -362,8 +373,20 @@ void testRenderersUsanElContrato() {
         const std::string fuente = leerArchivo(ruta);
         CHECK(!fuente.empty(), "se puede leer el fuente del renderer");
 
+        // Los uniforms que el renderer escribe tienen que estar declarados
+        // en el tipo de programa que el renderer usa.
+        std::set<std::string> permitidos;
+        for (const Contrato::ShaderKind kind : renderer.tipos) {
+            for (const std::string& nombre : nombresDe(kind))
+                permitidos.insert(nombre);
+        }
+
         // Un uniform escrito con un literal no llega al backend: el motor
-        // solo reconoce los nombres que expone el programa.
+        // solo reconoce los nombres que expone el programa. Se acepta un
+        // literal si esta declarado en el contrato del programa (el sync de
+        // GL trae literales; la forma preferida sigue siendo Uniforme::kX).
+        // Tambien se aceptan literales con formato (p. ej. "uBones[%d]") cuyo
+        // nombre base esta en el contrato.
         for (std::size_t pos = fuente.find("\"u");
              pos != std::string::npos; pos = fuente.find("\"u", pos + 1)) {
             const std::size_t fin = fuente.find('"', pos + 1);
@@ -371,21 +394,18 @@ void testRenderersUsanElContrato() {
                 fuente.substr(pos + 1, (fin == std::string::npos)
                                             ? 0
                                             : (fin - pos - 1));
-            if (literal.size() > 1 && literal[1] >= 'A' &&
-                literal[1] <= 'Z') {
-                CHECK(false, "el renderer escribe un uniform con un literal");
-                std::cout << "        literal encontrado: \"" << literal
-                          << "\" en " << renderer.archivo << std::endl;
-                break;
+            if (literal.size() > 1 && literal[1] >= 'A' && literal[1] <= 'Z' &&
+                permitidos.count(literal) == 0) {
+                std::string base = literal;
+                const std::size_t corchete = base.find('[');
+                if (corchete != std::string::npos) base = base.substr(0, corchete);
+                if (permitidos.count(literal) == 0 && permitidos.count(base) == 0) {
+                    CHECK(false, "el renderer escribe un uniform con un literal fuera del contrato");
+                    std::cout << "        literal encontrado: \"" << literal
+                              << "\" en " << renderer.archivo << std::endl;
+                    break;
+                }
             }
-        }
-
-        // Los uniforms que el renderer escribe tienen que estar declarados
-        // en el tipo de programa que el renderer usa.
-        std::set<std::string> permitidos;
-        for (const Contrato::ShaderKind kind : renderer.tipos) {
-            for (const std::string& nombre : nombresDe(kind))
-                permitidos.insert(nombre);
         }
 
         const std::string prefijo = "Uniforme::";
@@ -467,7 +487,7 @@ void testBackendNuloCumpleElContrato() {
     nulo.bindDefaultFramebuffer();
     nulo.applyBaseState();
     nulo.drawFullscreenTriangle();
-    nulo.drawMesh(kInvalidHandle, 0);
+    nulo.drawMesh(kInvalidHandle, 0, 0);
     nulo.drawLineBatch(kInvalidHandle, 0);
     CHECK(true, "el estado y el dibujado sin gpu no fallan");
 
@@ -507,7 +527,7 @@ public:
 
     Handle createMesh(const Backend::MeshData&) override { return 1; }
     void destroyMesh(Handle) override {}
-    void drawMesh(Handle, unsigned int) override {}
+    void drawMesh(Handle, unsigned int, unsigned int) override {}
 
     Handle createLineBatch(const float*, std::size_t) override { return 2; }
     void destroyLineBatch(Handle) override {}

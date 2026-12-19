@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -60,6 +60,10 @@ public:
     static std::string libjvmRuta();
     static bool jvmArrancada();
     static std::string cacheDir();
+
+    // Adopta una JavaVM* externa ya inicializada (ej. ART en Android via JNI_OnLoad)
+    // sin cargar libjvm ni llamar JNI_CreateJavaVM.
+    static bool adoptarJvmExterna(void* javaVm);
 
     // Apaga el JVM embebido (DestroyJavaVM) al cerrar la aplicacion. Libera
     // todo el estado interno del JVM que, de otro modo, LeakSanitizer reporta

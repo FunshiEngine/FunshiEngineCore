@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,15 +24,15 @@
 // las normales sean unitarias, que las UVs esten en [0,1] y que no haya
 // triangulos degenerados (un vertice repetido haria invisible un trozo).
 //
-// Patron de autoria (ver AGENTS.md): CHECK definido en este archivo, sin
+// Patron de autoria (ver Skills): CHECK definido en este archivo, sin
 // dependencias de GUI, y salida final "OK/FALLOS: N comprobaciones".
 
 #include <cmath>
 #include <iostream>
 #include <string>
 
-#include "../FunshiEngineC/src/Assets/Mesh.h"
-#include "../FunshiEngineC/src/Assets/Primitivas3D.h"
+#include "../FunshiEngineC/src/Assets/Mallas/Mesh.h"
+#include "../FunshiEngineC/src/Assets/Mallas/Primitivas3D.h"
 
 int total = 0;
 int fallos = 0;

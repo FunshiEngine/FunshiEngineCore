@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,14 +19,15 @@
 #ifndef EDITOR_EVENT_BUS_H
 #define EDITOR_EVENT_BUS_H
 
-#include <functional>
-#include <string>
-#include <unordered_map>
 #include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
 
 #include "../Configuracion/Apariencia.h"
-
-class GameObject;
+#include "../Configuracion/AtajosTecladoEditor.h"
+#include "../Objetos/ObjetoHandle.h"
 
 // Canal tipado de GUI interna (ARQUITECTURA_ESTADOS_GUI.md, §4.2B Fase 2).
 // Complementa al EventBus de escena (src/Events/EventBus.h), que sigue atado
@@ -35,7 +36,7 @@ class GameObject;
 // lo que produce; ninguna se pasa un puntero a otra (patron Mediator/Observer
 // que el proyecto ya usa de forma puntual, ahora declarado para todas las GUI).
 //
-// Headless (sin ImGui ni pila grafica): igual de testeable que EditorConfig y que el
+// Headless (sin ImGui/OpenGL): igual de testeable que EditorConfig y que el
 // orquestador de estados. El dueño del bus es GUIManager (su registro central
 // de ventanas); menu, escena y main publican/suscriben sin conocerse.
 enum class EditorEventType {
@@ -49,6 +50,11 @@ enum class EditorEventType {
     ReiniciarConfiguracion, // "Restablecer configuracion" -> main reaplica defaults
     VentanaActivaCambio,  // reservado: ventana con foco ImGui (Settings futuro)
     ArchivosReubicados,   // archivo/carpeta movido o renombrado en el explorador -> Reescribir referencias
+    AbrirEnEditorTexto,   // doble clic en un archivo de texto del explorador -> editor de texto (ruta)
+    EscalaInterfazCambio, // escala de la interfaz elegida en Opciones (0 = la del monitor)
+    AtajosEditorCambio,   // mapa de atajos/teclas del editor -> EditorInput + Configuracion.json
+    AbrirEnAnimaciones,   // cambia a pestaña pantalla completa Animaciones (objeto y/o ruta .animgraph.json)
+    AbrirEnEditorSprites, // cambia a pestaña pantalla completa Sprites (ruta .png opcional)
 };
 
 // Datos declarativos segun el tipo (punteros NO propietarios; cadenas por
@@ -57,14 +63,20 @@ enum class EditorEventType {
 struct EditorEvent {
     EditorEventType type = EditorEventType::AparienciaCambio;
 
-    // Para VentanaEstadoCambio / VentanaActivaCambio: nombre de ventana (dato
-    // de GUIManager, no de la escena) y el estado abierto/cerrado nuevo.
-    const char* nombreVentana = nullptr;
+    // Para VentanaEstadoCambio / VentanaActivaCambio: nombre de ventana y
+    // nuevo estado de visibilidad.
+    std::string nombreVentana;
     bool abierta = false;
 
     // Para IdiomaCambio: codigo de idioma (Espanol/English). Las etiquetas
     // sensibles al idioma se refrescan via onLanguageChanged.
     std::string idioma;
+
+    // Para EscalaInterfazCambio: factor (0 = automatica, la del monitor).
+    float escala = 0.0f;
+
+    // Para AbrirEnEditorTexto: ruta absoluta del archivo.
+    std::string ruta;
 
     // Para SensibilidadCambio: multiplicador global del mouse look (1.0 = 1:1).
     float sensibilidad = 1.0f;
@@ -77,14 +89,17 @@ struct EditorEvent {
     // 1.0 = maximo).
     float volumen = 1.0f;
 
-    // Para CamaraActivaCambio: puntero NO propietario al GameObject camara
-    // (igual que SceneEvent.object, pero semantica: «cambio la camara activa»,
-    // no «se selecciono un objeto»). nullptr = camara automatica.
-    GameObject* camara = nullptr;
+    // Para CamaraActivaCambio: handle de runtime de la camara (vacio = automatica).
+    ObjetoHandle camara{};
+
+    // Para AbrirEnAnimaciones: handle de runtime del objeto con animador.
+    ObjetoHandle objeto{};
 
     // Para AparienciaCambio: el perfil COMPLETO (tema, B/N, acento y fondo).
     // Se transporta por valor como un DTO puro, sin punteros a la escena.
     Apariencia apariencia;
+    MapaAtajosEditor atajosEditor;
+    GestorPerfilesAtajosEditor perfilesAtajos;
 
     // Para ArchivosReubicados: rutas ABSOLUTAS anterior y nueva del elemento
     // que se movio o renombro dentro del explorador. main (unico suscriptor)
@@ -97,6 +112,7 @@ struct EditorEvent {
 // subscribe() devuelve un token para unsubscribe (mismo contrato que EventBus).
 class EditorEventBus {
 public:
+    static constexpr int kMaxProfundidadEmision = 16;
     using Callback = std::function<void(const EditorEvent&)>;
 
     EditorEventBus() = default;
@@ -105,15 +121,21 @@ public:
     EditorEventBus(const EditorEventBus&) = delete;
     EditorEventBus& operator=(const EditorEventBus&) = delete;
 
-    size_t subscribe(Callback callback);
+    std::size_t subscribe(Callback callback);
 
-    void unsubscribe(size_t token);
+    void unsubscribe(std::size_t token);
 
     void publish(const EditorEvent& event);
 
 private:
-    std::unordered_map<size_t, Callback> listeners;
-    size_t nextToken = 1;
+    struct Entrada {
+        Callback callback;
+        bool activa = true;
+    };
+
+    std::map<std::size_t, std::shared_ptr<Entrada>> listeners_;
+    std::size_t nextToken_ = 1u;
+    int profundidadEmision_ = 0;
 };
 
 #endif // EDITOR_EVENT_BUS_H

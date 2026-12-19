@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,6 +25,11 @@
 #include <string>
 #include <functional>
 #include <thread>
+#include <vector>
+
+#include "DescubrimientoScripts.h"
+#include "ExportadorAndroid.h"
+#include "IconoYFirmaExportacion.h"
 
 class MotorHilos;
 
@@ -35,7 +40,8 @@ class GameExporter {
 public:
     enum class Plataforma {
         Linux,
-        Windows
+        Windows,
+        Android
     };
 
     // Plataformas a las que se puede exportar desde esta maquina.
@@ -56,6 +62,9 @@ public:
         std::string nombreProyectoExportado; // nombre de la carpeta de exportación
         Plataforma plataforma = Plataforma::Linux;
         std::string directorioSalida;     // FunshiEngine-DATA/Exportaciones/<nombre>/
+        ConfigIconoExportacion icono;     // icono del ejecutable / app (opcional)
+        ConfigFirmaExportacion firma;     // firma digital del ejecutable / paquete (opcional)
+        ConfigAndroidExportacion android; // opciones especificas de Android (APK/AAB/NDK)
         // Callbacks de progreso (se ejecutan en hilo del editor)
         std::function<void(const std::string& mensaje)> onLog;
         std::function<void(float progreso, const std::string& etapa)> onProgreso;
@@ -110,6 +119,8 @@ public:
     static std::string directorioBuildTemporal();
 
 private:
+    // Camara activa de la escena inicial (la fija la copia de escenas).
+    int camaraEscenaInicial_ = -1;
     Config cfg_;
     std::thread hiloExportacion_;
     // El pool de hilos (opcional): si esta inyectado, la exportacion corre
@@ -117,6 +128,7 @@ private:
     MotorHilos* motorHilos_ = nullptr;
     // El hilo de exportacion escribe el estado y el hilo del editor lo lee:
     // los indicadores son atomicos y el mensaje va con un candado.
+    std::atomic<bool> enCurso_{false};
     std::atomic<bool> terminado_{false};
     std::atomic<bool> exito_{false};
     mutable std::mutex mutexEstado_;
@@ -124,6 +136,10 @@ private:
     std::string mensajeFinal_;
     // Archivo de traza de esta exportacion (salida de la compilacion).
     std::string rutaLog_;
+    std::vector<ScriptDescubierto> scriptsDescubiertos_;
+    bool usaInterfazHtml_ = false;
+    bool usaJavaOKotlin_ = false;
+    bool usaKotlin_ = false;
 
     void runExportacion();
     void runExportacionInterna();
@@ -132,6 +148,7 @@ private:
     bool compilarJuego(const std::string& buildDir);
     bool copiarAssetsYDependencias(const std::string& buildDir);
     bool copiarDependenciasRuntime(const std::string& buildDir);
+    bool empaquetarScriptsPrecompilados(const std::string& buildDir);
     bool empaquetarDistribucion(const std::string& buildDir);
     std::string obtenerExtensionEjecutable() const;
     void log(const std::string& msg);

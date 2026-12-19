@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -44,6 +44,10 @@ struct FileSelection {
     std::string rutaVisible;
     std::string navegacionPendiente;
     unsigned long contadorCambios = 0;
+    // El boton "+" del panel Proyecto pide un script nuevo en la carpeta
+    // elegida; el panel Contenido, que tiene el dialogo de tipo de script, lo
+    // atiende y lo apaga.
+    bool pedirNuevoScript = false;
 };
 
 #endif

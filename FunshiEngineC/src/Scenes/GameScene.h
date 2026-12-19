@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,359 +19,347 @@
 #ifndef GAMESCENE_H
 #define GAMESCENE_H
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "../Events/EventBus.h"
-#include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
-#include "../Iluminacion/LightSystem.h"
-#include "../Behaviour/ScriptRuntime.h"
 #include "../Behaviour/ScriptGameObject.h"
-#include "../Input/InputScripts.h"
+#include "../Behaviour/ScriptRuntime.h"
 #include "../Configuracion/Apariencia.h"
+#include "../Configuracion/CamaraEdicion.h"
 #include "../Configuracion/DimensionProyecto.h"
-#include "../Audio/AudioClipsManager.h"
-#include "../WebUI/VistasWebUI.h"
-#include "../WebUI/EstadoInterfaces.h"
+#include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
+#include "../Events/EventBus.h"
+#include "../GUI/SimuladorMovil/SimuladorTelefonoGUI.h"
+#include "../Iluminacion/LightSystem.h"
+#include "../Input/InputScripts.h"
+#include "../Objetos/Componentes/Render/ResolvedorMateriales.h"
+#include "../Particulas/SistemaParticulas.h"
+#include "../UI/EntradaUI.h"
+#include "Editor/HerramientaCanvas.h"
+#include "Editor/HerramientaCanvas3D.h"
+#include "Editor/ModoViewport.h"
+#include "Editor/OpcionesVistaEscena.h"
+#include "Editor/OperacionGizmo.h"
+#include "Indice/CambioEscenaJuego.h"
+#include "Indice/CatalogoEscenasJuego.h"
+#include "Juego/AplicadorPropiedadesEscena.h"
+#include "Juego/CompiladorScriptsEscena.h"
 
-enum class OperacionGizmo : int;
-
-class CameraComponent;
-class EditorController;
-class Transform;
-class GameObject;
-class PhysicsEngine;
-class SceneRegistry;
-class SceneSerializer;
-class AssimpMeshLoader;
 class AssetManager;
-class TextureManager;
-class Script;
-class SceneRenderer;
 class AudioEngine;
-class MiniAudioBackend;
-class GestorMusica;
-class IMusicaBackend;
-class IEditorGizmo;
+class CameraComponent;
+class CapaInterfazJuego;
+class DetectorColisionesSinCuerpo;
+class EditorController;
+class GameObject;
+class GestorCamarasEscena;
+class GizmoController;
+class GUIManager;
+class PhysicsEngine;
+class PreviewMaterial;
+class PropiedadesEscena;
+class RastreadorCambiosEscena;
+class RenderTarget;
+class SceneMenuBarInterface;
+class SceneRegistry;
+class SceneRenderer;
+class SceneSelectedInterface;
+class SceneSerializer;
+class TextureManager;
+struct ImDrawList;
+
+namespace Rendering {
+class GestorShaders;
+namespace Backend {
+class IRenderBackend;
+} // namespace Backend
+} // namespace Rendering
 
 class GameScene {
 private:
-    // Hooks del editor (S2): la escena no conoce GUIManager ni sus ventanas.
-    // El EditorSceneView los conecta para reconstruir la jerarquia tras cargar
-    // una escena y para publicar avisos en la barra de estado.
-    std::function<void()> alReconstruirEscena_;
-    std::function<void(const std::string&)> mensajeSink_;
-    CameraComponent* activeCamera = nullptr;
-    GameObject* activeCameraObject = nullptr;
-    // Camara elegida con "Usar" en la ventana Camaras. Con nullptr la activa
-    // es la primera camara de la escena (o la que se siembra al inicio).
-    GameObject* requestedActiveCamera = nullptr;
-    int contadorCamaras = 0;
-    bool ventanaCamarasAbierta = true;
+    GUIManager* managerGUI;
+    Rendering::Backend::IRenderBackend& backend_;
+    SceneSelectedInterface* selecteableGUI = nullptr;
+    SceneMenuBarInterface* menuBarGUI = nullptr;
+
+    // Estado de paneles auxiliares del editor.
+    bool ventanaCamarasAbierta = false;
+    bool ventanaAccionesAbierta_ = false;
+    bool menuViewportPendiente_ = false;
+    float menuViewportX_ = 0.0f;
+    float menuViewportY_ = 0.0f;
+
+    // Nucleo de datos y recursos compartidos (declarados antes de los renderers
+    // y controladores para garantizar orden inverso seguro de destruccion).
     std::unique_ptr<SceneRegistry> sceneRegistry;
     std::unique_ptr<PhysicsEngine> phisics;
-    // Registro central de assets (meshes CPU compartidos). Se inyecta a
-    // EditorController y SceneSerializer para que cada Modelos3D pida su
-    // geometria al cache (Flyweight) en lugar de parsear Assimp por objeto.
+    std::unique_ptr<DetectorColisionesSinCuerpo> detectorColisionesSinCuerpo_;
     std::unique_ptr<AssetManager> assetManager;
-    // Pasada de render de la escena (Fase 3): el SceneRenderer es dueno del
-    // MeshRenderer (VBO/VAO + shader), la grilla y las vistas previas; GameScene
-    // solo le pasa el FrameContext por frame (objetos, luces CPU, apariencia).
-    // Si el pipeline moderno no esta disponible, cada objeto degrada al modo
-    // inmediato (fallback preservado).
-    std::unique_ptr<SceneRenderer> sceneRenderer;
-    // Registro central de imagenes CPU compartidas (flyweight). Igual que el
-    // AssetManager de meshes, se inyecta a quien resuelve recursos: aqui lo
-    // usa el MeshRenderer para convertir el path de textura de cada Material
-    // en una imagen subida una sola vez a GPU.
     std::unique_ptr<TextureManager> textureManager;
+    std::unique_ptr<ResolvedorMateriales> resolvedorMateriales_;
+    std::unique_ptr<Rendering::GestorShaders> gestorShaders;
+    std::unique_ptr<SceneRenderer> sceneRenderer;
+    std::unique_ptr<PreviewMaterial> previewMaterial_;
     EventBus events;
-    // Los constructores de EditorController y SceneSerializer reciben
-    // pointers a los miembros anteriores (assetManager/events): deben estar
-    // declarados ANTES de ellos, porque C++ inicializa los miembros en orden
-    // de declaracion (no de la lista de iniciadores).
     std::unique_ptr<EditorController> editorController;
     std::unique_ptr<SceneSerializer> sceneSerializer;
     LightSystem lightSystem;
-    // Motor de audio (facade, hilo de trabajo propio). Siempre existe aunque
-    // el backend de miniaudio no pueda iniciar (falla silenciosa -> mudo).
     std::unique_ptr<AudioEngine> audioEngine;
-    // Reproductor de musica: modulo aparte del AudioEngine (que es solo
-    // efectos). El backend por defecto no tiene device; la variante puede
-    // instalar uno real antes de entrar en play.
-    std::unique_ptr<IMusicaBackend> musicaBackend;
-    std::unique_ptr<GestorMusica> gestorMusica;
-    // Consulta de teclado para scripts (GLFW key names). EditorInput vive en
-    // main.cpp para la camara; este es un canal independiente de solo lectura
-    // que se alimenta de los mismos callbacks.
     InputScripts inputScripts;
-    // Catalogo de clips del proyecto (explora Sonidos/ y registra por nombre).
-    AudioClipsManager clipsAudio;
+    SistemaParticulas sistemaParticulas;
+
+    // Colaboradores cohesivos de dominio (runtime y editor-only).
+    AplicadorPropiedadesEscena propiedades_;
+    CompiladorScriptsEscena compiladorScripts_;
+    std::unique_ptr<GestorCamarasEscena> camaras_;
+    std::unique_ptr<CapaInterfazJuego> interfazJuego_;
+    std::unique_ptr<RastreadorCambiosEscena> rastreadorCambios_;
+
+    // Estado de simulacion, rutas y snapshots.
     float deltaTime = 0.0f;
     bool start = false;
-    // version anterior de start: detecta la transicion false->true para
-    // sincronizar los cuerpos a la pose VISUAL del editor ANTES de que el
-    // primer stepSimulation los dispare desde la pose vieja.
     bool previousStart = false;
-    // Pausa de la simulacion (F6) dentro del play: congela fisica y scripts
-    // sin salir de Playing ni tocar `start` (asi no dispara la limpieza de la
-    // transicion play->editor). La gobierna main desde el orquestador de
-    // estados (funcion de marco de F5/F6/F7).
     bool simulacionPausada = false;
     bool modoJuego = false;
+    bool simulacionEraModoJuego_ = false;
     bool resetSimulacionPendiente = false;
     int camaraActivaAlIniciar = -1;
     std::string directorioEscena_;
+    std::string rutaEscenaTxt_;
+    std::string directorioMemoryProyecto_;
     std::string directorioSnapshot_;
     std::string indiceSnapshot_;
     bool menuActivo = false;
-    // Sensibilidad global del mouse look, sincronizada desde MenuGUI (vista
-    // Opciones). La aplica main al offset del raton antes de updateYaw().
-    float sensibilidadCamara = 0.15f;
-    // Sensibilidad de MOVIMIENTO (WASD) del editor: multiplica la velocidad
-    // base (speed) de la camara activa. Se configura SOLO en la vista Opciones
-    // del menu (configuracion general); es INDEPENDIENTE del mouse look. La
-    // aplica main a DeltaTime antes de trasladar.
-    float sensibilidadMovimientoCamara = 1.0f;
-    // Perfil de apariencia sincronizado desde MenuGUI. La escena solo usa el
-    // fondo del viewport y el color de la grilla (modo B/N); el estilo ImGui
-    // lo aplica main con TemaEditor.
     Apariencia apariencia;
-    // Gizmo de manipulacion de transforms (editor). La escena solo ve la
-    // interfaz IEditorGizmo: el EditorSceneView inyecta la implementacion y en
-    // el runtime queda nulo. Asi Core no compila ni enlaza ImGuizmo.
-    IEditorGizmo* gizmoController_ = nullptr;
-    // Vistas web vivas de las interfaces de juego activas (una por interfaz):
-    // pintarInterfacesJuego() las carga/avanza/descarga. La GUI las dibuja con
-    // el handle de textura que entrega el runtime web; el backend nulo no
-    // produce textura, asi que no se dibuja nada hasta que exista un backend
-    // real.
-    VistasWebUI vistasWebUI_;
-    // Estado JSON de cada interfaz viva (lo que el motor entrega a la interfaz y
-    // lo que esta devuelve). Los scripts lo manipulan via la tabla de servicios;
-    // pintarInterfacesJuego() lo sincroniza con las vistas.
-    EstadoInterfaces estadoInterfaces_;
-    // Dimension del proyecto (2D plano / 3D con profundidad). La fija main y el
-    // gestor de proyectos antes de cargar la escena; gobierna la siembra de la
-    // grilla, la posicion de la camara inicial y (fase de render) el modo 2D.
     DimensionProyecto dimensionProyecto = DimensionProyecto::TresD;
-    // Overlay de interfaces de juego a pantalla completa (solo runtime).
-    bool hudJuegoVisible_ = false;
 
+    // Cambio de escenas y persistencia de instancias durante Play.
+    std::function<CatalogoEscenasJuego::Catalogo()> fuenteEscenas_;
+    CambioEscenaJuego escenasJuego_;
+    bool cambiandoEscena_ = false;
+    bool avisoCargaPendiente_ = false;
+    std::string escenaAnteriorAviso_;
+    std::vector<GameObject*> objetosALlevarEscena_;
+    std::vector<GameObject*> objetosPersistentesEscena_;
+
+    // Herramientas y estado del viewport del editor.
+    std::unique_ptr<GizmoController> gizmoController_;
+    std::unique_ptr<RenderTarget> sceneViewTarget_;
+    float sceneViewX_ = 0.0f;
+    float sceneViewY_ = 0.0f;
+    float sceneViewW_ = 0.0f;
+    float sceneViewH_ = 0.0f;
+    bool sceneViewActivo_ = false;
+    bool sceneViewHovered_ = false;
+    ImDrawList* sceneViewDrawList_ = nullptr;
+    float transicionViewport_ = 0.0f;
+    bool transicionViewportInicializada_ = false;
+    SimuladorTelefonoGUI simuladorTelefono_;
+    HerramientaCanvas herramientaCanvas_;
+    HerramientaCanvas3D herramientaCanvas3D_;
+    bool canvasUsaRatonUltimoFrame_ = false;
+    bool seleccionClicPendiente_ = false;
+    float seleccionClicX_ = 0.0f;
+    float seleccionClicY_ = 0.0f;
+    bool seleccionClicShift_ = false;
+    int ultimoFbH_ = 720;
+    OpcionesVistaEscena opcionesVistaEscena_;
+
+    // Helpers internos.
     void asegurarGrilla();
     void configurarResolverObjetosScripts();
-    void configurarResolverObjetosEditor(); // Resolver para modo editor (serializacion, drag&drop)
-    // Reproduce/detiene los AudioSource de la escena en las transiciones de
-    // modo play (entrar = autoplay de los marcados; salir = detener todo).
-    void sincronizarAudioPlay(bool entrarEnPlay);
+    void configurarResolverObjetosEditor();
+    void sincronizarAudioPlay(bool entrarEnPlay, bool conservarMusica = false);
+    void recargarEscenaDesdeDisco();
     bool guardarSnapshotSimulacion();
     bool snapshotSimulacionDisponible() const;
     bool restaurarSnapshotSimulacion();
     void eliminarSnapshotSimulacion() noexcept;
-    void limpiarRuntimeSimulacion();
-    // Dibuja el overlay de las interfaces de juego (HUD) de la escena. Se llama
-    // desde gameScene() para que exista tambien en el juego exportado, donde no
-    // hay GUI del editor.
+    void conectarEscenasScript();
+    void aplicarCambioEscenaPendiente();
+    void avisarEscenaCargadaSiCorresponde();
+    bool cargarEscenaJuego(const CatalogoEscenasJuego::Escena& escena);
+    void prepararEscenaCargadaJuego(int camaraActivaId, bool preservarEstado = false);
+    bool llevarObjetoAEscena(GameObject* objeto);
+    bool mantenerObjetoEntreEscenas(GameObject* objeto, bool mantener);
+    bool esObjetoPersistente(const GameObject* objeto) const;
+    void pintarPanelSceneView();
+    void pintarViewportsGUI();
     void pintarInterfacesJuego();
-
-    // Cola de compilacion de scripts (play mode). Cada script se agenda y se
-    // procesa en DOS fases para que la barra de estado muestre "Compilando X
-    // (i de n)..." un frame antes de bloquear el hilo con g++/javac.
-    struct CargaPendiente {
-        Script* script = nullptr;
-        GameObject* owner = nullptr;
-    };
-    std::vector<CargaPendiente> colaCompilacion_;
-    enum class FaseCarga { Mostrar, Compilar };
-    FaseCarga faseCarga_ = FaseCarga::Mostrar;
-    std::size_t indiceCarga_ = 0;
-    std::string cargaActual_;
-    std::size_t cargaTotal_ = 0;
-    std::size_t cargaHecha_ = 0;
-    std::vector<ScriptRuntime::ResultadoCarga> resultadosCarga_;
-    bool compilacionEnCurso_ = false;
-    // Overlay de carga (se dispara al pulsar "Activar"): progreso con un
-    // minimo visible aunque la compilacion venga de cache, y un aviso breve
-    // del resultado al terminar (asi no se depende de la consola).
-    float overlayProgresoTimer_ = 0.0f;
-    float overlayResultadoTimer_ = 0.0f;
-    bool overlayProgresoVisible_ = false;
-    bool overlayResultadoVisible_ = false;
-    bool overlayResultadoPendiente_ = false;
-    bool overlayEnCursoPrev_ = false;
+    void actualizarInterfazNativa();
+    void pintarInterfazNativa();
+    VistaEscena vistaEscenaEditor(bool usarPanelSceneView) const;
+    PantallaCanvasEditor pantallaCanvasEditor() const;
+    bool interfazNativaHabilitada() const noexcept;
+    void pintarVistaInterfaz();
+    void pintarMenuContextualViewport();
     void encolarScriptsIniciales();
     void procesarColaCompilacion();
     void limpiarColaCompilacion();
 
 public:
-    GameScene();
+    GameScene(GUIManager* managerGUI, Rendering::Backend::IRenderBackend& backend);
     ~GameScene();
 
     ListaDE<GameObject*>* getGameObjectsScene();
     void saveScene(const std::string& filename);
     bool isStart();
-    // Reflejo del estado del orquestador; la escena solo ejecuta los ciclos
-    // de simulacion y limpieza asociados a sus transiciones.
     void setStart(bool activo) noexcept;
     void setModoJuego(bool juego) noexcept;
     void solicitarResetSimulacion() noexcept;
     void cerrarSimulacionAntesDeGuardar();
-    // Pausa (F6): congela la simulacion sin salir de play.
+    void limpiarRuntimeSimulacion(bool finPartida = true);
     bool isSimulacionPausada() const noexcept;
     void setSimulacionPausada(bool pausada) noexcept;
     void loadScene(const std::string& pathTxt, const std::string& semiPath);
-    // Configura los assets de audio (Sonidos/) e interfaces (Memory/Interfaces)
-    // del proyecto. La llama main al arrancar y al cambiar de proyecto.
+    bool tieneCambiosSinGuardar() const noexcept;
+    void limpiarDeshacer();
+    static bool validarIndiceSnapshot(const std::string& indicePath,
+                                      const std::string& directorioScene);
+
+    void fijarFuenteEscenas(std::function<CatalogoEscenasJuego::Catalogo()> fuente);
+    bool solicitarCambioEscena(const std::string& nombreOId);
+    const std::string& escenaJuegoActual() const noexcept {
+        return escenasJuego_.actualId();
+    }
+
     void configurarProyecto(const std::string& nombreProyecto);
     AudioEngine* getAudioEngine() const noexcept;
-
-    // Costura con el editor (S2): la escena no incluye cabeceras de GUI. El
-    // EditorSceneView inyecta dos hooks: uno para que la jerarquia y el
-    // inspector se reenganchen cuando una carga o restauracion reconstruye la
-    // escena, y otro para publicar mensajes en la barra de estado. Sin editor
-    // (juego exportado) ambos quedan vacios y la escena no hace nada extra.
-    void conectarEditor(std::function<void()> alReconstruirEscena,
-                        std::function<void(const std::string&)> mensaje);
-    void desconectarEditor();
-
-    // Inyeccion del gizmo del editor. La escena NO lo posee: el EditorSceneView
-    // lo crea y lo destruye, y debe quitar el puntero antes de liberarlo. En el
-    // runtime nunca se llama (queda nulo y no hay gizmo).
-    void setEditorGizmo(IEditorGizmo* gizmo) noexcept { gizmoController_ = gizmo; }
-
-    // Accesos que necesita la vista de editor (no implican GUI en Core).
-    SceneRegistry* getSceneRegistry() const noexcept { return sceneRegistry.get(); }
-    EventBus* getEventBus() noexcept { return &events; }
-    SceneRenderer* getSceneRenderer() const noexcept { return sceneRenderer.get(); }
-    float getDeltaTime() const noexcept { return deltaTime; }
-    VistasWebUI& vistasWebUI() noexcept { return vistasWebUI_; }
-    EstadoInterfaces* estadoInterfaces() noexcept { return &estadoInterfaces_; }
-    bool* direccionStart() noexcept { return &start; }
-    bool* direccionModoJuego() noexcept { return &modoJuego; }
-    bool* direccionPausaSimulacion() noexcept { return &simulacionPausada; }
-    bool* direccionVentanaCamaras() noexcept { return &ventanaCamarasAbierta; }
-    bool* direccionGizmoGlobal() noexcept;
-    GameObject* getRequestedActiveCamera() const noexcept {
-        return requestedActiveCamera;
-    }
-    void setRequestedActiveCamera(GameObject* object) noexcept {
-        requestedActiveCamera = object;
-    }
-    GameObject* getActiveCameraObject() const noexcept {
-        return activeCameraObject;
-    }
-    bool overlayProgresoVisible() const noexcept {
-        return overlayProgresoVisible_;
-    }
-    bool overlayResultadoVisible() const noexcept {
-        return overlayResultadoVisible_;
-    }
-
-    // El juego exportado dibuja el HUD de las interfaces de juego encima de la
-    // escena. En el editor se previsualiza en una ventana, no como overlay.
-    void setHUDJuegoVisible(bool visible) noexcept { hudJuegoVisible_ = visible; }
+    void GUI();
+    void pintarVentanaCamaras();
+    void pintarVentanaAccionesJuego();
+    void solicitarMenuContextualViewport(float x, float y) noexcept;
     void update(float deltaTime);
+    void emitirParticulas(float deltaTime);
+
     void registrarTeclaScript(int key, int action);
     void registrarMouseScript(double x, double y);
+    void registrarBotonMouseScript(int button, int action);
+    void registrarGamepadScript(const unsigned char* botones, int numBotones,
+                                const float* ejes, int numEjes);
+    void descartarDeltaMouseScript();
+    InputScripts& getInputScripts() noexcept { return inputScripts; }
+    const InputScripts& getInputScripts() const noexcept { return inputScripts; }
+    bool cargarAccionesJuego(const std::string& rutaArchivo, bool esBase = true);
+    bool guardarAccionesJuego() const;
+    bool cursorBloqueadoPorScripts() const noexcept {
+        return inputScripts.cursorBloqueado();
+    }
+
+    bool ratonSobreInterfazNativa() const noexcept;
+    void actualizarCanvas3D(const EntradaUI& entrada, Vec2UI raton,
+                            float anchoVista, float altoVista, bool capturado);
     void gameScene();
+
     void setGizmoOperation(OperacionGizmo operation);
     OperacionGizmo getGizmoOperation() const;
-    // Sistema de coordenadas del gizmo (LOCAL con rotacion de los ejes del
-    // objeto, o GLOBAL con los ejes del mundo fijos). Se persiste por proyecto.
     bool isGizmoGlobal() const noexcept;
     void setGizmoGlobal(bool global) noexcept;
     bool isGizmoCapturingInput() const;
     bool gizmoInUse() const;
-
-    // Guia de eje (X/Y/Z): la recta que marca sobre que eje se mueve el objeto
-    // seleccionado. "eje" es 0 = X, 1 = Y, 2 = Z. Es un interruptor (pulsar dos
-    // veces la misma tecla la apaga) y se apaga sola al deseleccionar. Con la
-    // guia activa el gizmo se oculta. El estado vive en EditorController; esto
-    // es la puerta que usa el input.
     void alternarGuiaEje(int eje);
     int getGuiaEje() const noexcept;
     bool hayGuiaEje() const noexcept;
     void clearGuiaEje();
 
-    // Aviso momentaneo en la barra de estado del editor (mismo mecanismo que el
-    // "Proyecto guardado" de Ctrl+S). Lo usa el atajo de undo/redo para dejar
-    // claro que cambio tomo el estado.
     void mostrarMensaje(const std::string& mensaje);
     GameObject* pickObject(float mouseX, float mouseY);
 
-    // Camara de la escena como Component: devuelve el primer objeto que tenga
-    // una CameraComponent (crea "CamaraPrincipal" si la escena no tiene).
-    // The navigation FPS (WASD + mouse) opera sobre esta camara.
     CameraComponent* getActiveCamera();
-
-    // Dimension del proyecto (2D plano / 3D con profundidad). Se fija ANTES de
-    // cargar la escena: la siembra (grilla y camara inicial) depende de ella.
+    CameraComponent* getEditorCamera();
+    GameObject* getEditorCameraObject();
+    CameraComponent* getViewportCamera();
+    GameObject* getViewportCameraObject();
+    CamaraEdicion obtenerEstadoCamaraEdicion() const;
+    void aplicarEstadoCamaraEdicion(const CamaraEdicion& estado);
     void setDimension(DimensionProyecto dimension) noexcept;
     DimensionProyecto getDimensionProyecto() const noexcept;
-
-    // Cambia la camara activa (por la que se navega y se ve la escena).
     void setActiveCamera(GameObject* object);
-
-    // Persistencia de la camara activa (EditorConfig): id del GameObject
-    // elegido con "Usar" (-1 = automatica) y restauracion tolerante por id
-    // (si el objeto ya no existe o perdio su camara, se vuelve a automatica).
     int getActiveCameraId() const noexcept;
     void setActiveCameraById(int id);
-
-    // Crea un GameObject vacio con camara en la posicion/orientacion de la
-    // camara activa, activa su vista previa y la deja seleccionada para
-    // ubicarla con el gizmo. Ventana "Camaras" -> "Agregar camara".
     GameObject* agregarCamaraEnVistaActiva();
+    GameObject* crearObjetoSimple();
 
-    // Visibilidad de los paneles del editor; E solo cambia esta bandera y no
-    // altera la seleccion ni los overlays de Depuracion.
     void toggleEditorInterfaces();
-    // Activa o desactiva el modo editor sin alternar (main la enciende al
-    // entrar al editor desde el menu para que los paneles sean visibles de una;
-    // E la alterna durante la sesion).
     void setMenuActivo(bool activo) noexcept;
     bool isEditorActivo() const;
     bool isEditorGUIVisible() const noexcept;
+    float alphaEditorGUI() const noexcept;
     bool isModoJuego() const noexcept;
+    bool ratonSobreSceneView() const noexcept {
+        return sceneViewActivo_ && sceneViewHovered_;
+    }
+    ModoViewport getModoViewport() const noexcept;
+    void setModoViewport(ModoViewport modo) noexcept;
+    bool viewportPanBloqueado() const noexcept;
+    float altoViewportActivo() const noexcept {
+        return (sceneViewActivo_ && sceneViewH_ > 1.0f)
+                   ? sceneViewH_
+                   : static_cast<float>(ultimoFbH_ > 1 ? ultimoFbH_ : 720);
+    }
+    void solicitarSeleccionClic(float x, float y, bool conShift) noexcept {
+        seleccionClicPendiente_ = true;
+        seleccionClicX_ = x;
+        seleccionClicY_ = y;
+        seleccionClicShift_ = conShift;
+    }
     void clearSelection();
+    std::vector<GameObject*> objetosVisiblesArbol() const;
 
-    // Acceso al controlador del editor para comandos (undo/redo)
-    EditorController* getEditorController() noexcept { return editorController.get(); }
-    const EditorController* getEditorController() const noexcept { return editorController.get(); }
+    SistemaParticulas& getSistemaParticulas() noexcept {
+        return sistemaParticulas;
+    }
+    const SistemaParticulas& getSistemaParticulas() const noexcept {
+        return sistemaParticulas;
+    }
+    EditorController* getEditorController() noexcept {
+        return editorController.get();
+    }
+    const EditorController* getEditorController() const noexcept {
+        return editorController.get();
+    }
 
-    // Sensibilidad del mouse look (la setea main desde MenuGUI/Opciones).
     float getSensibilidadCamara() const noexcept;
     void setSensibilidadCamara(float sensibilidad) noexcept;
-
-    // Sensibilidad de movimiento (WASD) del editor, configurable en la vista
-    // Opciones del menu. Multiplica la velocidad base de la camara activa (main
-    // lo aplica a DeltaTime en el callback de teclado).
     float getSensibilidadMovimientoCamara() const noexcept;
     void setSensibilidadMovimientoCamara(float sensibilidad) noexcept;
-
-    // Perfil de apariencia (lo setea main desde MenuGUI/Opciones). Afecta el
-    // fondo de la vista 3D y el color de la grilla.
     const Apariencia& getApariencia() const noexcept;
     void setApariencia(const Apariencia& valor) noexcept;
 
-    // Estado de la ventana "Camaras" (persistido por EditorConfig).
+    PropiedadesEscena* propiedadesEscena() const;
+    void colorFondo(float out[3]) const;
+    void aplicarPropiedadesEscena();
+
     bool getVentanaCamarasAbierta() const noexcept;
     void setVentanaCamarasAbierta(bool abierta) noexcept;
+    bool getVentanaAccionesAbierta() const noexcept {
+        return ventanaAccionesAbierta_;
+    }
+    void setVentanaAccionesAbierta(bool abierta) noexcept {
+        ventanaAccionesAbierta_ = abierta;
+    }
+    void setMargenesSegurosUI(float izquierda, float derecha,
+                              float arriba, float abajo) noexcept;
 
-    // Estado de la compilacion de scripts para la barra "Estado".
-    bool compilacionEnCurso() const noexcept { return compilacionEnCurso_; }
-    const std::string& cargaActual() const noexcept { return cargaActual_; }
-    std::size_t cargaHecha() const noexcept { return cargaHecha_; }
-    std::size_t cargaTotal() const noexcept { return cargaTotal_; }
+    bool compilacionEnCurso() const noexcept {
+        return compiladorScripts_.enCurso();
+    }
+    const std::string& cargaActual() const noexcept {
+        return compiladorScripts_.cargaActual();
+    }
+    std::size_t cargaHecha() const noexcept {
+        return compiladorScripts_.cargaHecha();
+    }
+    std::size_t cargaTotal() const noexcept {
+        return compiladorScripts_.cargaTotal();
+    }
     const std::vector<ScriptRuntime::ResultadoCarga>& resultadosCarga() const noexcept {
-        return resultadosCarga_;
+        return compiladorScripts_.resultados();
     }
 
-    // Apagado de la aplicacion: descarga el comportamiento de todos los
-    // scripts de la escena (libera referencias globales JNI / handles) sin
-    // disparar onStop. main() la llama antes de apagar la JVM.
     void descargarScripts();
 };
 

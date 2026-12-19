@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,8 +20,9 @@
 #define SETTINGSAUDIOSOURCE_H
 
 #include "../SettingsComponent.h"
+#include "../SelectorArchivoProyecto.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/AudioSource.h"
+#include "../../../Objetos/Componentes/Audio/AudioSource.h"
 
 class AudioEngine;
 
@@ -31,14 +32,16 @@ class AudioEngine;
 // inyectado por Settings).
 class SettingsAudioSource : public SettingsComponent {
 private:
-	GameObject* gameObject = nullptr;
-	AudioEngine* motor = nullptr;
+    GameObject* gameObject = nullptr;
+    AudioEngine* motor = nullptr;
+    SelectorArchivoProyecto selector_;
+    void asignarClip(const std::string& ruta);
 
 public:
-	explicit SettingsAudioSource(GameObject* gameObject);
-	void setAudioEngine(AudioEngine* motor) noexcept { this->motor = motor; }
-	void showDataComponent() override;
-	Component* getComponent() override { return gameObject ? gameObject->getComponent<AudioSource>() : nullptr; }
+    explicit SettingsAudioSource(GameObject* gameObject);
+    void setAudioEngine(AudioEngine* motor) noexcept { this->motor = motor; }
+    void showDataComponent() override;
+    Component* getComponent() override { return objetivo<AudioSource>(gameObject); }
 };
 
 #endif // SETTINGSAUDIOSOURCE_H

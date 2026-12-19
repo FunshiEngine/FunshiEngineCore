@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+class Component;
 class GameObject;
 
 // Copia profunda de un objeto y su subarbol por roundtrip de la serializacion
@@ -41,6 +42,13 @@ public:
     static std::vector<std::pair<std::unique_ptr<GameObject>, GameObject*>>
     clonar(GameObject* original, GameObject* padre,
            std::vector<std::string> tomados);
+
+    // Clona un unico componente mediante roundtrip binario para asignarlo a
+    // `destino` (sin insertarlo todavia en `destino`). Devuelve nullptr si el
+    // componente es Transform (cada objeto ya tiene el suyo) o si no existe
+    // fabrica/falla la deserializacion.
+    static std::unique_ptr<Component> clonarComponente(Component* origen,
+                                                       GameObject& destino);
 
     // `base` si esta libre, si no `base 1`, `base 2`, ... Anota el elegido en
     // `tomados` para que la proxima copia del lote no lo repita.

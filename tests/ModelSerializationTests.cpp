@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,6 +26,7 @@
 // std::string con una longitud basura (std::length_error -> abort).
 // Caso real: paths de 117 bytes con el buffer de lectura de 100.
 
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -34,7 +35,7 @@
 
 #include "TempPruebas.h"
 #include "../FunshiEngineC/src/Configuracion/EditorConfig.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/Model.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/Model.h"
 
 namespace fs = std::filesystem;
 
@@ -104,16 +105,16 @@ int main() {
               "stream alineado tras path corto");
     }
 
-    // 2. Regresion: path largo (mas de 100 bytes, el real de la escena que
-    //    abortaba). El path literal ronda los 117; lo importante es que supere
-    //    el buffer historico de 100, no un conteo exacto que cambia con el
-    //    nombre del proyecto.
+    // 2. Regresion: path de 117 bytes (el real de la escena que abortaba).
     {
-        const fs::path archivo = base / "pathLargo.bin";
+        const fs::path archivo = base / "117bytes.bin";
+        // Fixture historico del bug: se conserva con el nombre de carpeta de
+        // entonces (MotorGrafico) porque lo que reproduce es el largo exacto
+        // de 117 bytes contra el buffer de lectura de 100.
         const std::string path =
-            "/home/ggmaster/Projects/FunshiEngineC/FunshiEngineC/build/"
+            "/home/ggmaster/Projects/FunshiEngineGL/FunshiEngineGL/build/"
             "MotorGrafico/NuevoProyecto/srcNuevoProyecto/Personaje.obj";
-        CHECK(path.size() > 100, "el path de regresion supera 100 bytes");
+        CHECK(path.size() == 117, "el path de regresion mide 117 bytes");
         {
             Model modelo;
             modelo.setPath(path);
@@ -124,9 +125,9 @@ int main() {
         Model modelo;
         std::ifstream in(archivo, std::ios::binary);
         modelo.loadComponent(&in);
-        CHECK(modelo.getPath() == path, "path largo round-trip");
+        CHECK(modelo.getPath() == path, "path de 117 bytes round-trip");
         CHECK(leerPayloadCrudo(in) == marcador,
-              "stream alineado tras path largo");
+              "stream alineado tras path de 117 bytes");
     }
 
     // 3. Path mas largo que el buffer: se conserva lo que entra (4095) y el
@@ -207,7 +208,7 @@ int main() {
     //    path bajo esa raiz se PERSISTE relativo (la escena sigue valida al
     //    mover/renombrar el proyecto) y al cargar se resuelve a absoluto.
     {
-        const std::string raiz = "/motor/MotorGrafico/MiJuego/srcMiJuego";
+        const std::string raiz = "/motor/FunshiEngine-DATA/MiJuego/srcMiJuego";
         EditorConfig::fijarRaizAssets(raiz);
 
         const fs::path archivo = base / "relativa.bin";
@@ -219,11 +220,21 @@ int main() {
             modelo.saveComponent(&out);
             escribirMarcador(out, marcador);
         }
-        // Lo que quedo en disco es la ruta RELATIVA (no la absoluta original).
+        // Lo que quedo en disco es la ruta RELATIVA en formato versionado MDL1.
         {
             std::ifstream formatoOut(archivo, std::ios::binary);
-            CHECK(leerPayloadCrudo(formatoOut) == "Modelos/Nave/nave.fbx",
-                  "se persiste la ruta relativa a la raiz de assets");
+            std::uint32_t magic = 0, version = 0, payloadLen = 0, pathLen = 0;
+            formatoOut.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+            formatoOut.read(reinterpret_cast<char*>(&version), sizeof(version));
+            formatoOut.read(reinterpret_cast<char*>(&payloadLen), sizeof(payloadLen));
+            formatoOut.read(reinterpret_cast<char*>(&pathLen), sizeof(pathLen));
+            std::string rutaEnDisco(pathLen, '\0');
+            formatoOut.read(rutaEnDisco.data(),
+                            static_cast<std::streamsize>(pathLen));
+            CHECK(magic == 0x314C444Du && version == 1 &&
+                      payloadLen == sizeof(std::uint32_t) + pathLen &&
+                      rutaEnDisco == "Modelos/Nave/nave.fbx",
+                  "se persiste la ruta relativa a la raiz de assets en formato MDL1");
         }
         Model modelo;
         std::ifstream in(archivo, std::ios::binary);
@@ -239,7 +250,7 @@ int main() {
     // 8. Escena legacy: un path ABSOLUTO persistido (formato viejo) se carga
     //    intacto aunque haya raiz de assets fijada.
     {
-        const std::string raiz = "/motor/MotorGrafico/Otro/srcOtro";
+        const std::string raiz = "/motor/FunshiEngine-DATA/Otro/srcOtro";
         EditorConfig::fijarRaizAssets(raiz);
         const fs::path archivo = base / "legacy_abs.bin";
         const std::string absoluto = "/legacy/Absoluto/cubo.obj";

@@ -52,8 +52,10 @@ void BackendNulo::destroyMesh(Handle mesh) {
     (void)mesh;
 }
 
-void BackendNulo::drawMesh(Handle mesh, unsigned int indexCount) {
+void BackendNulo::drawMesh(Handle mesh, unsigned int firstIndex,
+                           unsigned int indexCount) {
     (void)mesh;
+    (void)firstIndex;
     (void)indexCount;
 }
 

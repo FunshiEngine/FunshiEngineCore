@@ -19,7 +19,7 @@
 #ifndef TEXTURAGPU_H
 #define TEXTURAGPU_H
 
-#include "../Assets/Image.h"
+#include "../Assets/Imagenes/Image.h"
 #include "Backend/IRenderBackend.h"
 
 // Textura 2D en GPU: posee un handle opaco del backend con RAII y formato

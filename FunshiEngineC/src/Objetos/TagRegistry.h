@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -31,6 +31,12 @@ public:
 
     static std::vector<std::string> registrados() {
         return std::vector<std::string>(tags().begin(), tags().end());
+    }
+
+    static void reiniciarPorDefecto() {
+        tags() = std::set<std::string>{"Untagged",
+            "gameObject", "simpleObject", "iluminacion", "sonido",
+            "interface", "grilla", "camara"};
     }
 
 private:

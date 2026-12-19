@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,8 +21,8 @@
 #include <cmath>
 
 #include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
-#include "../Objetos/Componentes/Light.h"
-#include "../Objetos/Componentes/Transform.h"
+#include "../Objetos/Componentes/Escena/Light.h"
+#include "../Objetos/Componentes/Escena/Transform.h"
 #include "../Objetos/GameObject.h"
 
 
@@ -60,10 +60,11 @@ void rotarAdelante(float anguloGrados, const float* eje, float out[3]) {
     out[2] = v[2] * c + cross[2] * s + k[2] * dot * (1.f - c);
 }
 
-// Extrae los datos de una luz a un LightData a partir del componente Light y
-// del Transform global del objeto que lo lleva. Es la unica fuente de la
-// derivacion posicion/direccion: la usan tanto el renderer de la escena como
-// el shader (uniforms), asi las dos pasadas iluminan igual.
+// Extrae los datos de una luz a un LightData (semantica actual de GL) a partir
+// del componente Light y del Transform global del objeto que lo lleva. Es la
+// unica fuente de la derivacion posicion/direccion: la usan tanto el backend
+// (parametrizar GL_LIGHT0..7) como el shader (uniforms), asi las dos pasadas
+// iluminan igual.
 void extraerDatosLuz(Light* light, Transform* transform, LightData& out) {
     const LightType type = light->getType();
     out.type = static_cast<int>(type);
@@ -130,11 +131,13 @@ void LightSystem::collectLights(ListaDE<GameObject*>* objects,
     Position<GameObject*>* pos = objects->first();
     while (pos && pos->getElement() && outCount < kMaxLights) {
         GameObject* object = pos->getElement();
-        if (Light* light = object->getComponent<Light>()) {
-            extraerDatosLuz(light, object->getGlobalTransform(),
-                            luces[outCount]);
-            if (duenos) duenos[outCount] = object;
-            ++outCount;
+        if (object->estaActivoEnJerarquia()) {
+            if (Light* light = object->getComponent<Light>()) {
+                extraerDatosLuz(light, object->getGlobalTransform(),
+                                luces[outCount]);
+                if (duenos) duenos[outCount] = object;
+                ++outCount;
+            }
         }
         pos = (pos != objects->last()) ? objects->next(pos) : nullptr;
     }

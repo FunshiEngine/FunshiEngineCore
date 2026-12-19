@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,6 +18,8 @@
 */
 #include "Collider.h"
 
+#include <algorithm>
+
 #include <cmath>
 #include <cstdint>
 #include <btBulletDynamicsCommon.h>
@@ -25,7 +27,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "../../../Objetos/GameObject.h"
-#include "../../../Rendering/LineBatch.h"
+#include "../../../Rendering/Lineas/LineBatch.h"
 
 namespace {
 constexpr std::uint32_t kColliderMagic = 0x324C4F43;
@@ -93,14 +95,15 @@ Collider::~Collider() = default;
 
 LineBatch& Collider::obtenerWireBatch() {
     if (!wireBatch_) {
-        wireBatch_.reset(new LineBatch());
+        wireBatch_.reset(new LineBatch(Rendering::Backend::activeBackend()));
     }
     return *wireBatch_;
 }
 
 void Collider::setRadio(float radio) {
-    if (radio > 0) {
+    if (radio > 0 && this->radio != radio) {
         this->radio = radio;
+        invalidateCollisionShape();
     }
 }
 
@@ -205,6 +208,11 @@ void Collider::registrarContacto(Collider* otro) {
     for (Collider* contacto : contactos_)
         if (contacto == otro) return;
     contactos_.push_back(otro);
+}
+
+void Collider::olvidarContacto(const Collider* otro) {
+    contactos_.erase(std::remove(contactos_.begin(), contactos_.end(), otro),
+                     contactos_.end());
 }
 
 Collider* Collider::contactoEnIndice(std::size_t indice) const {

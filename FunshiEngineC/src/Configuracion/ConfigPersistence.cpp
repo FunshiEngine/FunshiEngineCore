@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,15 +17,31 @@
     SPDX-License-Identifier: Apache-2.0
 */
 #include "ConfigPersistence.h"
+#include "../Localizacion/Localizacion.h"
 #include "../Diagnosticos/RegistroDiagnosticos.h"
 
 #include <nlohmann/json.hpp>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
+
+int pidActualConfig() noexcept {
+#if defined(_WIN32)
+    return _getpid();
+#else
+    return static_cast<int>(getpid());
+#endif
+}
 
 void escribirJson(const std::string& ruta, const nlohmann::json& j) {
     std::error_code ec;
@@ -33,12 +49,12 @@ void escribirJson(const std::string& ruta, const nlohmann::json& j) {
     if (sep != std::string::npos)
         std::filesystem::create_directories(ruta.substr(0, sep), ec);
 
-    // Escritura atomica: primero a un temporal y despues rename encima del
-    // destino. El truncate directo dejaba el JSON cortado si el proceso moria
-    // a mitad de escritura (crash/corte de luz) y la configuracion se perdia;
-    // con el rename el archivo original solo se reemplaza cuando el nuevo ya
-    // esta completo en disco.
-    const std::string temporal = ruta + ".tmp";
+    // Escritura atomica con temporal unico por proceso y secuencia para evitar
+    // colisiones entre editor y herramientas externas sobre el mismo archivo.
+    static std::atomic<std::uint64_t> contadorTmp{1};
+    const std::string temporal =
+        ruta + ".tmp." + std::to_string(pidActualConfig()) + "." +
+        std::to_string(contadorTmp.fetch_add(1, std::memory_order_relaxed));
     {
         std::ofstream out(temporal, std::ios::trunc);
         if (!out.is_open()) return;
@@ -53,8 +69,6 @@ void escribirJson(const std::string& ruta, const nlohmann::json& j) {
     std::filesystem::rename(temporal, ruta, ec);
     if (!ec) return;
 
-    // Respaldo si el rename fallo (p. ej. destino bloqueado en Windows): se
-    // descarta el temporal y se reintenta la escritura directa.
     ec.clear();
     std::filesystem::remove(temporal, ec);
     std::ofstream outDirecto(ruta, std::ios::trunc);
@@ -83,6 +97,57 @@ nlohmann::json leerJson(const std::string& ruta) {
     return j.is_object() ? j : nlohmann::json::object();
 }
 
+// Camara libre del editor <-> JSON. La usa la escena abierta y cada entrada
+// del mapa de escenas.
+void leerCamaraEdicion(const nlohmann::json& ce, CamaraEdicion& out) {
+    bool valida = false;
+    if (ce.contains("posicion") && ce["posicion"].is_array() && ce["posicion"].size() == 3) {
+        bool ok = true;
+        for (int i = 0; i < 3; ++i) {
+            if (!ce["posicion"][i].is_number()) { ok = false; break; }
+            const float v = ce["posicion"][i].get<float>();
+            if (!std::isfinite(v)) { ok = false; break; }
+            out.posicion[i] = v;
+        }
+        if (ok) valida = true;
+    }
+    if (ce.contains("rotacion") && ce["rotacion"].is_array() && ce["rotacion"].size() == 4) {
+        bool ok = true;
+        float r[4] = {};
+        for (int i = 0; i < 4; ++i) {
+            if (!ce["rotacion"][i].is_number()) { ok = false; break; }
+            r[i] = ce["rotacion"][i].get<float>();
+            if (!std::isfinite(r[i])) { ok = false; break; }
+        }
+        if (ok) {
+            for (int i = 0; i < 4; ++i) out.rotacion[i] = r[i];
+        }
+    }
+    if (ce.contains("fov") && ce["fov"].is_number()) {
+        const float v = ce["fov"].get<float>();
+        if (std::isfinite(v) && v > 1.0f && v < 179.0f) out.fov = v;
+    }
+    if (ce.contains("orthoSize") && ce["orthoSize"].is_number()) {
+        const float v = ce["orthoSize"].get<float>();
+        if (std::isfinite(v) && v > 0.01f) out.orthoSize = v;
+    }
+    if (ce.contains("proyeccion") && ce["proyeccion"].is_number_integer()) {
+        const int pr = ce["proyeccion"].get<int>();
+        out.proyeccion = (pr == 1) ? 1 : 0;
+    }
+    out.configurada = valida;
+}
+
+nlohmann::json camaraEdicionAJson(const CamaraEdicion& c) {
+    return {
+        {"posicion", {c.posicion[0], c.posicion[1], c.posicion[2]}},
+        {"rotacion", {c.rotacion[0], c.rotacion[1], c.rotacion[2], c.rotacion[3]}},
+        {"fov", c.fov},
+        {"orthoSize", c.orthoSize},
+        {"proyeccion", c.proyeccion},
+    };
+}
+
 } // namespace
 
 void ConfigPersistence::escribirJson(const std::string& ruta, const nlohmann::json& j) {
@@ -106,6 +171,8 @@ nlohmann::json ConfigPersistence::aparienciaToJson(const Apariencia& a) {
     j["fondoSuperior"] = {a.fondoSuperior[0], a.fondoSuperior[1], a.fondoSuperior[2]};
     j["fondoInferior"] = {a.fondoInferior[0], a.fondoInferior[1], a.fondoInferior[2]};
     j["radioDifuminado"] = a.radioDifuminado;
+    j["colorCollider"] = {a.colorCollider[0], a.colorCollider[1],
+                          a.colorCollider[2], a.colorCollider[3]};
     return j;
 }
 
@@ -183,6 +250,16 @@ Apariencia ConfigPersistence::jsonToApariencia(const nlohmann::json& j) {
             a.radioDifuminado = radio;
         }
     }
+    if (j.contains("colorCollider") && j["colorCollider"].is_array() &&
+        j["colorCollider"].size() == 4) {
+        for (int i = 0; i < 4; ++i) {
+            if (j["colorCollider"][i].is_number()) {
+                const float v = j["colorCollider"][i].get<float>();
+                a.colorCollider[i] =
+                    std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : a.colorCollider[i];
+            }
+        }
+    }
     return a;
 }
 
@@ -201,7 +278,7 @@ ConfigPersistence::General ConfigPersistence::cargarGeneral(const std::string& r
         if (m.contains("proyecto") && m["proyecto"].is_string())
             g.ultimoProyecto = m["proyecto"].get<std::string>();
         if (m.contains("idioma") && m["idioma"].is_string())
-            g.idioma = m["idioma"].get<std::string>();
+            g.idioma = Localizacion::normalizarIdioma(m["idioma"].get<std::string>());
         if (m.contains("sensibilidadCamara") && m["sensibilidadCamara"].is_number())
             g.sensibilidadCamara = m["sensibilidadCamara"].get<float>();
     }
@@ -211,15 +288,62 @@ ConfigPersistence::General ConfigPersistence::cargarGeneral(const std::string& r
     if (j.contains("ultimoProyecto") && j["ultimoProyecto"].is_string())
         g.ultimoProyecto = j["ultimoProyecto"].get<std::string>();
     if (j.contains("idioma") && j["idioma"].is_string())
-        g.idioma = j["idioma"].get<std::string>();
+        // Versiones viejas guardaban el nombre ("Espanol"); se migra al codigo.
+        g.idioma = Localizacion::normalizarIdioma(j["idioma"].get<std::string>());
     if (j.contains("sensibilidadCamara") && j["sensibilidadCamara"].is_number())
         g.sensibilidadCamara = j["sensibilidadCamara"].get<float>();
     if (j.contains("sensibilidadMovimientoCamara") && j["sensibilidadMovimientoCamara"].is_number())
         g.sensibilidadMovimientoCamara = j["sensibilidadMovimientoCamara"].get<float>();
     if (j.contains("volumenMaestro") && j["volumenMaestro"].is_number())
         g.volumenMaestro = j["volumenMaestro"].get<float>();
+    if (j.contains("escalaInterfaz") && j["escalaInterfaz"].is_number())
+        g.escalaInterfaz = j["escalaInterfaz"].get<float>();
     if (j.contains("apariencia") && j["apariencia"].is_object())
         g.apariencia = jsonToApariencia(j["apariencia"]);
+    auto cargarMapaAtajos = [](const nlohmann::json& obj, MapaAtajosEditor& destino) {
+        for (auto it = obj.begin(); it != obj.end(); ++it) {
+            AccionEditor accion = AccionEditor::CamaraAdelante;
+            if (!MapaAtajosEditor::accionPorClaveJson(it.key(), accion)) continue;
+            if (!it.value().is_object()) continue;
+            const auto& v = it.value();
+            CombinacionTecla comb;
+            if (v.contains("tecla") && v["tecla"].is_string())
+                comb.tecla = v["tecla"].get<std::string>();
+            if (v.contains("ctrl") && v["ctrl"].is_boolean())
+                comb.ctrl = v["ctrl"].get<bool>();
+            if (v.contains("shift") && v["shift"].is_boolean())
+                comb.shift = v["shift"].get<bool>();
+            if (v.contains("alt") && v["alt"].is_boolean())
+                comb.alt = v["alt"].get<bool>();
+            destino.establecer(accion, comb);
+        }
+    };
+
+    if (j.contains("atajosEditor") && j["atajosEditor"].is_object()) {
+        cargarMapaAtajos(j["atajosEditor"], g.perfilesAtajos.global3D);
+    }
+    if (j.contains("atajosEditor2D") && j["atajosEditor2D"].is_object()) {
+        cargarMapaAtajos(j["atajosEditor2D"], g.perfilesAtajos.global2D);
+    }
+    if (j.contains("perfilesAtajosEditor") && j["perfilesAtajosEditor"].is_object()) {
+        for (auto it = j["perfilesAtajosEditor"].begin();
+             it != j["perfilesAtajosEditor"].end(); ++it) {
+            if (!it.value().is_object() || GestorPerfilesAtajosEditor::esReservado(it.key()))
+                continue;
+            MapaAtajosEditor mapa = MapaAtajosEditor::porDefecto3D();
+            cargarMapaAtajos(it.value(), mapa);
+            g.perfilesAtajos.perfilesPersonalizados[it.key()] = std::move(mapa);
+        }
+    }
+    if (j.contains("atajosPorProyecto") && j["atajosPorProyecto"].is_object()) {
+        for (auto it = j["atajosPorProyecto"].begin();
+             it != j["atajosPorProyecto"].end(); ++it) {
+            if (it.value().is_string()) {
+                g.perfilesAtajos.asignarPerfilAProyecto(it.key(), it.value().get<std::string>());
+            }
+        }
+    }
+    g.atajosEditor = g.perfilesAtajos.global3D;
     if (j.contains("mods") && j["mods"].is_object()) {
         for (auto it = j["mods"].begin(); it != j["mods"].end(); ++it) {
             if (it.value().is_boolean())
@@ -239,7 +363,42 @@ void ConfigPersistence::guardarGeneral(const General& g, const std::string& ruta
     j["sensibilidadCamara"] = g.sensibilidadCamara;
     j["sensibilidadMovimientoCamara"] = g.sensibilidadMovimientoCamara;
     j["volumenMaestro"] = g.volumenMaestro;
+    j["escalaInterfaz"] = g.escalaInterfaz;
     j["apariencia"] = aparienciaToJson(g.apariencia);
+    auto serializarMapaAtajos = [](const MapaAtajosEditor& mapa) {
+        nlohmann::json obj = nlohmann::json::object();
+        for (const auto& m : MapaAtajosEditor::metadatos()) {
+            const CombinacionTecla& c = mapa.obtener(m.accion);
+            obj[m.claveJson] = {
+                {"tecla", c.tecla},
+                {"ctrl", c.ctrl},
+                {"shift", c.shift},
+                {"alt", c.alt},
+            };
+        }
+        return obj;
+    };
+    const MapaAtajosEditor& mapa3D =
+        (g.perfilesAtajos.global3D == MapaAtajosEditor::porDefecto3D() &&
+         g.atajosEditor != MapaAtajosEditor::porDefecto3D())
+            ? g.atajosEditor
+            : g.perfilesAtajos.global3D;
+    j["atajosEditor"] = serializarMapaAtajos(mapa3D);
+    j["atajosEditor2D"] = serializarMapaAtajos(g.perfilesAtajos.global2D);
+    if (!g.perfilesAtajos.perfilesPersonalizados.empty()) {
+        nlohmann::json perfilesJson = nlohmann::json::object();
+        for (const auto& [nombre, mapa] : g.perfilesAtajos.perfilesPersonalizados) {
+            perfilesJson[nombre] = serializarMapaAtajos(mapa);
+        }
+        j["perfilesAtajosEditor"] = std::move(perfilesJson);
+    }
+    if (!g.perfilesAtajos.asignacionPorProyecto.empty()) {
+        nlohmann::json asigJson = nlohmann::json::object();
+        for (const auto& [proj, perfil] : g.perfilesAtajos.asignacionPorProyecto) {
+            asigJson[proj] = perfil;
+        }
+        j["atajosPorProyecto"] = std::move(asigJson);
+    }
     for (const auto& [id, activo] : g.mods)
         j["mods"][id] = activo;
     escribirJson(rutaReal, j);
@@ -270,6 +429,22 @@ ConfigPersistence::Proyecto ConfigPersistence::cargarProyecto(const std::string&
             p.gizmoGlobal = ed["gizmoGlobal"].get<bool>();
         if (ed.contains("camaraActivaId") && ed["camaraActivaId"].is_number_integer())
             p.camaraActivaId = ed["camaraActivaId"].get<int>();
+        if (ed.contains("camaraEdicion") && ed["camaraEdicion"].is_object())
+            leerCamaraEdicion(ed["camaraEdicion"], p.camaraEdicion);
+        if (ed.contains("escenaAbierta") && ed["escenaAbierta"].is_string())
+            p.escenaAbierta = ed["escenaAbierta"].get<std::string>();
+        if (ed.contains("escenas") && ed["escenas"].is_object()) {
+            for (auto it = ed["escenas"].begin(); it != ed["escenas"].end(); ++it) {
+                if (!it.value().is_object()) continue;
+                EstadoEscenaEditor estado;
+                const auto& e = it.value();
+                if (e.contains("camaraActivaId") && e["camaraActivaId"].is_number_integer())
+                    estado.camaraActivaId = e["camaraActivaId"].get<int>();
+                if (e.contains("camaraEdicion") && e["camaraEdicion"].is_object())
+                    leerCamaraEdicion(e["camaraEdicion"], estado.camaraEdicion);
+                p.escenas[it.key()] = estado;
+            }
+        }
         // Dimension: ausente o no entero -> 3D (proyectos previos al campo).
         if (ed.contains("dimension") && ed["dimension"].is_number_integer())
             p.dimension = dimensionProyectoDesdeEntero(ed["dimension"].get<int>());
@@ -291,17 +466,97 @@ ConfigPersistence::Proyecto ConfigPersistence::cargarProyecto(const std::string&
 
 void ConfigPersistence::guardarProyecto(const Proyecto& p, const std::string& nombreProyecto,
                                         const std::string& ruta) {
-    const std::string rutaReal = ruta.empty() ? ProjectPaths::rutaConfiguracionProyecto(nombreProyecto) : ruta;
-    nlohmann::json j;
-    j["version"] = p.version;
-    j["editor"]["ventanaCamarasAbierta"] = p.ventanaCamarasAbierta;
-    j["editor"]["gizmoOperacion"] = p.gizmoOperacion;
-    j["editor"]["gizmoGlobal"] = p.gizmoGlobal;
-    j["editor"]["camaraActivaId"] = p.camaraActivaId;
-    j["editor"]["dimension"] = dimensionProyectoAEntero(p.dimension);
-    for (const auto& [nombre, abierta] : p.estadoVentanas)
-        j["editor"]["ventanas"][nombre] = abierta;
-    for (const auto& [id, activo] : p.mods)
-        j["mods"][id] = activo;
+    (void)guardarProyectoFusionado(p, nullptr, nombreProyecto, ruta);
+}
+
+ConfigPersistence::Proyecto ConfigPersistence::guardarProyectoFusionado(
+    const Proyecto& actual, const Proyecto* base,
+    const std::string& nombreProyecto, const std::string& ruta) {
+    const std::string rutaReal =
+        ruta.empty() ? ProjectPaths::rutaConfiguracionProyecto(nombreProyecto) : ruta;
+
+    std::error_code ec;
+    const bool existiaEnDisco = std::filesystem::is_regular_file(rutaReal, ec) && !ec;
+    nlohmann::json j = existiaEnDisco ? ::leerJson(rutaReal) : nlohmann::json::object();
+    if (!j.is_object()) j = nlohmann::json::object();
+
+    Proyecto resultado = actual;
+    if (existiaEnDisco && base != nullptr) {
+        const Proyecto disco = cargarProyecto(nombreProyecto, rutaReal);
+        auto resolverCampo = [&](auto& dst, const auto& valLocal,
+                                 const auto& valBase, const auto& valDisco) {
+            dst = (valLocal != valBase) ? valLocal : valDisco;
+        };
+        resolverCampo(resultado.ventanaCamarasAbierta, actual.ventanaCamarasAbierta,
+                      base->ventanaCamarasAbierta, disco.ventanaCamarasAbierta);
+        resolverCampo(resultado.gizmoOperacion, actual.gizmoOperacion,
+                      base->gizmoOperacion, disco.gizmoOperacion);
+        resolverCampo(resultado.gizmoGlobal, actual.gizmoGlobal,
+                      base->gizmoGlobal, disco.gizmoGlobal);
+        resolverCampo(resultado.camaraActivaId, actual.camaraActivaId,
+                      base->camaraActivaId, disco.camaraActivaId);
+        resolverCampo(resultado.camaraEdicion, actual.camaraEdicion,
+                      base->camaraEdicion, disco.camaraEdicion);
+        resolverCampo(resultado.escenaAbierta, actual.escenaAbierta,
+                      base->escenaAbierta, disco.escenaAbierta);
+        resolverCampo(resultado.dimension, actual.dimension,
+                      base->dimension, disco.dimension);
+
+        // Fusion por clave en mapas: se adoptan ediciones externas en claves no
+        // tocadas localmente y se conservan altas, cambios y bajas locales.
+        auto fusionarMapa = [](const auto& local, const auto& baseMap, const auto& discoMap) {
+            auto out = discoMap;
+            for (const auto& [k, v] : local) {
+                const auto itBase = baseMap.find(k);
+                if (itBase == baseMap.end() || itBase->second != v) {
+                    out[k] = v;
+                }
+            }
+            for (const auto& [k, vBase] : baseMap) {
+                (void)vBase;
+                if (local.find(k) == local.end()) {
+                    out.erase(k);
+                }
+            }
+            return out;
+        };
+        resultado.escenas = fusionarMapa(actual.escenas, base->escenas, disco.escenas);
+        resultado.estadoVentanas =
+            fusionarMapa(actual.estadoVentanas, base->estadoVentanas, disco.estadoVentanas);
+        resultado.mods = fusionarMapa(actual.mods, base->mods, disco.mods);
+    }
+
+    j["version"] = resultado.version;
+    if (!j.contains("editor") || !j["editor"].is_object())
+        j["editor"] = nlohmann::json::object();
+    auto& ed = j["editor"];
+    ed["ventanaCamarasAbierta"] = resultado.ventanaCamarasAbierta;
+    ed["gizmoOperacion"] = resultado.gizmoOperacion;
+    ed["gizmoGlobal"] = resultado.gizmoGlobal;
+    ed["camaraActivaId"] = resultado.camaraActivaId;
+    if (resultado.camaraEdicion.configurada)
+        ed["camaraEdicion"] = camaraEdicionAJson(resultado.camaraEdicion);
+    if (!resultado.escenaAbierta.empty()) ed["escenaAbierta"] = resultado.escenaAbierta;
+    nlohmann::json escenasJson = nlohmann::json::object();
+    for (const auto& [id, estado] : resultado.escenas) {
+        nlohmann::json e;
+        e["camaraActivaId"] = estado.camaraActivaId;
+        if (estado.camaraEdicion.configurada)
+            e["camaraEdicion"] = camaraEdicionAJson(estado.camaraEdicion);
+        escenasJson[id] = e;
+    }
+    ed["escenas"] = std::move(escenasJson);
+    ed["dimension"] = dimensionProyectoAEntero(resultado.dimension);
+    nlohmann::json ventanasJson = nlohmann::json::object();
+    for (const auto& [nombre, abierta] : resultado.estadoVentanas)
+        ventanasJson[nombre] = abierta;
+    ed["ventanas"] = std::move(ventanasJson);
+    if (!resultado.mods.empty() || j.contains("mods")) {
+        nlohmann::json modsJson = nlohmann::json::object();
+        for (const auto& [id, activo] : resultado.mods)
+            modsJson[id] = activo;
+        j["mods"] = std::move(modsJson);
+    }
     escribirJson(rutaReal, j);
+    return resultado;
 }

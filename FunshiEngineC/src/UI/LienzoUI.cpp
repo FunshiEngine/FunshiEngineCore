@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,6 +17,8 @@
     SPDX-License-Identifier: Apache-2.0
 */
 #include "LienzoUI.h"
+
+#include <cmath>
 
 namespace {
 
@@ -124,6 +126,48 @@ bool LienzoUI::establecerVisible(const std::string& id, bool visible) {
     const std::size_t indice = indiceDe(id);
     if (indice == kNoEncontrado) return false;
     widgets_[indice].visible = visible;
+    ++revision_;
+    return true;
+}
+
+bool LienzoUI::establecerTamano(const std::string& id, float ancho,
+                                 float alto) {
+    if (!std::isfinite(ancho) || !std::isfinite(alto)) return false;
+    const std::size_t indice = indiceDe(id);
+    if (indice == kNoEncontrado) return false;
+    widgets_[indice].tamano.x = ancho < 0.0f ? 0.0f : ancho;
+    widgets_[indice].tamano.y = alto < 0.0f ? 0.0f : alto;
+    ++revision_;
+    return true;
+}
+
+bool LienzoUI::establecerPosicion(const std::string& id, float x, float y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return false;
+    const std::size_t indice = indiceDe(id);
+    if (indice == kNoEncontrado) return false;
+    widgets_[indice].desplazamiento.x = x;
+    widgets_[indice].desplazamiento.y = y;
+    ++revision_;
+    return true;
+}
+
+bool LienzoUI::establecerColor(const std::string& id, float r, float g, float b,
+                                float a) {
+    if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b) ||
+        !std::isfinite(a))
+        return false;
+    const std::size_t indice = indiceDe(id);
+    if (indice == kNoEncontrado) return false;
+    widgets_[indice].color = ColorUI{r, g, b, a};
+    ++revision_;
+    return true;
+}
+
+bool LienzoUI::establecerTextura(const std::string& id,
+                                 const std::string& ruta) {
+    const std::size_t indice = indiceDe(id);
+    if (indice == kNoEncontrado) return false;
+    widgets_[indice].rutaTextura = ruta;
     ++revision_;
     return true;
 }

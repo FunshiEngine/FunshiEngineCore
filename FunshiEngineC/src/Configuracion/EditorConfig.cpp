@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,7 +21,7 @@
 #include "ConfigPersistence.h"
 #include "ProjectManager.h"
 #include "ProjectPaths.h"
-#include "RaizAssets.h"
+#include "../Herramientas/PathUtils.h"
 
 // ============================================================================
 // Configuracion del editor: fachada sobre la UNICA implementacion del esquema
@@ -102,10 +102,6 @@ std::string EditorConfig::rutaImguiIni(const std::string& nombreProyecto) {
     return ProjectPaths::rutaImguiIni(nombreProyecto);
 }
 
-std::string EditorConfig::directorioSonidos(const std::string& nombreProyecto) {
-    return ProjectPaths::directorioSonidos(nombreProyecto);
-}
-
 std::string EditorConfig::directorioScripts(const std::string& nombreProyecto) {
     return ProjectPaths::directorioScripts(nombreProyecto);
 }
@@ -155,38 +151,73 @@ std::string EditorConfig::directorioProyectoPorDefecto() {
 }
 
 // ============================================================================
-// Raiz de assets activa: vive en RaizAssets (Core, sin preferencias). Estos
-// metodos quedan como fachada estable para el editor y los tests historicos.
+// Raiz de assets activa (src<nombre> del proyecto abierto) y conversion de
+// rutas para la serializacion portable (ver EditorConfig.h).
 // ============================================================================
 
+namespace {
+
+// Raiz de assets del proyecto abierto en main; vacia cuando no hay proyecto
+// (tests, menú). Con raiz vacia las rutas se guardan/cargan tal cual.
+std::string& raizAssets() {
+    static std::string raiz;
+    return raiz;
+}
+
+// La regla de "esta ruta cae bajo este prefijo" vive en PathUtils (rutaBajo),
+// compartida por todos los que cotejan rutas: en Windows '/' y '\' equivalen
+// para el sistema de archivos y el motor mezcla los dos (ProjectPaths arma
+// con '/', el explorador trae '\' de std::filesystem). Cotejarlos en literal
+// hacia que mover/renombrar no reescribiera ninguna referencia.
+
+// Heuristica de ruta absoluta (legacy): empieza con separador (unix/windows)
+// o con letra de unidad ("C:"). Los almacenados relativos (nuevo formato)
+// nunca empiezan asi.
+bool esRutaAbsoluta(const std::string& ruta) {
+    if (ruta.empty()) return false;
+    if (ruta[0] == '/' || ruta[0] == '\\') return true;
+    return ruta.size() >= 2 &&
+           std::isalpha(static_cast<unsigned char>(ruta[0])) && ruta[1] == ':';
+}
+
+} // namespace
+
 void EditorConfig::fijarRaizAssets(const std::string& srcRoot) noexcept {
-    RaizAssets::fijar(srcRoot);
+    raizAssets() = srcRoot;
 }
 
 void EditorConfig::limpiarRaizAssets() noexcept {
-    RaizAssets::limpiar();
+    raizAssets().clear();
 }
 
 bool EditorConfig::hayRaizAssets() noexcept {
-    return RaizAssets::fijada();
+    return !raizAssets().empty();
 }
 
 const std::string& EditorConfig::raizAssetsFijada() noexcept {
-    return RaizAssets::ruta();
+    return raizAssets();
 }
 
 std::string EditorConfig::relativizarRuta(const std::string& rutaAbsoluta) {
-    return RaizAssets::relativizar(rutaAbsoluta);
+    const std::string& raiz = raizAssets();
+    if (raiz.empty() || !rutaBajo(rutaAbsoluta, raiz)) return rutaAbsoluta;
+    if (rutaAbsoluta.size() == raiz.size()) return std::string();
+    return rutaAbsoluta.substr(raiz.size() + 1);
 }
 
 std::string EditorConfig::absolutizarRuta(const std::string& rutaGuardada) {
-    return RaizAssets::absolutizar(rutaGuardada);
+    const std::string& raiz = raizAssets();
+    if (raiz.empty() || rutaGuardada.empty() || esRutaAbsoluta(rutaGuardada))
+        return rutaGuardada;
+    return raiz + "/" + rutaGuardada;
 }
 
 std::string EditorConfig::reemplazarPrefijoRuta(const std::string& ruta,
                                                 const std::string& anterior,
                                                 const std::string& reemplazo) {
-    return RaizAssets::reemplazarPrefijo(ruta, anterior, reemplazo);
+    if (anterior.empty() || anterior == reemplazo || !rutaBajo(ruta, anterior))
+        return std::string();
+    return reemplazo + ruta.substr(anterior.size());
 }
 
 // ============================================================================
@@ -216,7 +247,10 @@ void EditorConfig::cargarGeneral(const std::string& ruta) {
     datos_.sensibilidadCamara = g.sensibilidadCamara;
     datos_.sensibilidadMovimientoCamara = g.sensibilidadMovimientoCamara;
     datos_.volumenMaestro = g.volumenMaestro;
+    datos_.escalaInterfaz = g.escalaInterfaz;
     datos_.apariencia = g.apariencia;
+    datos_.perfilesAtajos = g.perfilesAtajos;
+    datos_.atajosEditor = g.perfilesAtajos.global3D;
     datos_.modsMotor = g.mods;
 }
 
@@ -230,11 +264,104 @@ void EditorConfig::cargarProyecto(const std::string& nombreProyecto,
     datos_.gizmoOperacion = p.gizmoOperacion;
     datos_.gizmoGlobal = p.gizmoGlobal;
     datos_.camaraActivaId = p.camaraActivaId;
+    datos_.camaraEdicion = p.camaraEdicion;
+    datos_.escenaAbierta = p.escenaAbierta;
+    datos_.estadoEscenas = p.escenas;
     datos_.dimension = p.dimension;
     // Se asigna entero (y no se fusiona) para que entrar a un proyecto sin
     // configuracion arranque en defaults en lugar de heredar los del anterior.
     datos_.estadoVentanas = p.estadoVentanas;
     datos_.modsProyecto = p.mods;
+
+    baseProyectoDisco_.version = p.version;
+    baseProyectoDisco_.ventanaCamarasAbierta = p.ventanaCamarasAbierta;
+    baseProyectoDisco_.gizmoOperacion = p.gizmoOperacion;
+    baseProyectoDisco_.gizmoGlobal = p.gizmoGlobal;
+    baseProyectoDisco_.camaraActivaId = p.camaraActivaId;
+    baseProyectoDisco_.camaraEdicion = p.camaraEdicion;
+    baseProyectoDisco_.escenaAbierta = p.escenaAbierta;
+    baseProyectoDisco_.escenas = p.escenas;
+    baseProyectoDisco_.dimension = p.dimension;
+    baseProyectoDisco_.estadoVentanas = p.estadoVentanas;
+    baseProyectoDisco_.mods = p.mods;
+    rutaBaseProyectoDisco_ =
+        ruta.empty() ? ProjectPaths::rutaConfiguracionProyecto(nombreProyecto) : ruta;
+    tieneBaseProyectoDisco_ = true;
+}
+
+bool EditorConfig::recargarProyectoExterno(const std::string& nombreProyecto,
+                                           const std::string& ruta) {
+    const std::string rutaReal =
+        ruta.empty() ? ProjectPaths::rutaConfiguracionProyecto(nombreProyecto) : ruta;
+    const ConfigPersistence::Proyecto disco =
+        ConfigPersistence::cargarProyecto(nombreProyecto, rutaReal);
+
+    if (!tieneBaseProyectoDisco_ || rutaBaseProyectoDisco_ != rutaReal) {
+        cargarProyecto(nombreProyecto, rutaReal);
+        return true;
+    }
+
+    bool cambio = false;
+    auto adoptarSiNoTocado = [&cambio](auto& local, const auto& base,
+                                       const auto& valDisco) {
+        if (valDisco != base && local == base) {
+            local = valDisco;
+            cambio = true;
+        }
+    };
+    adoptarSiNoTocado(datos_.ventanaCamarasAbierta,
+                      baseProyectoDisco_.ventanaCamarasAbierta,
+                      disco.ventanaCamarasAbierta);
+    adoptarSiNoTocado(datos_.gizmoOperacion, baseProyectoDisco_.gizmoOperacion,
+                      disco.gizmoOperacion);
+    adoptarSiNoTocado(datos_.gizmoGlobal, baseProyectoDisco_.gizmoGlobal,
+                      disco.gizmoGlobal);
+    adoptarSiNoTocado(datos_.camaraActivaId, baseProyectoDisco_.camaraActivaId,
+                      disco.camaraActivaId);
+    adoptarSiNoTocado(datos_.camaraEdicion, baseProyectoDisco_.camaraEdicion,
+                      disco.camaraEdicion);
+
+    auto fusionarMapa = [&cambio](auto& local, const auto& baseMap,
+                                  const auto& discoMap) {
+        for (const auto& [k, vDisco] : discoMap) {
+            const auto itBase = baseMap.find(k);
+            const auto itLocal = local.find(k);
+            const bool cambioExterno = (itBase == baseMap.end() || itBase->second != vDisco);
+            const bool tocadoLocal =
+                (itBase == baseMap.end()) ? (itLocal != local.end())
+                                          : (itLocal == local.end() || itLocal->second != itBase->second);
+            if (cambioExterno && !tocadoLocal) {
+                local[k] = vDisco;
+                cambio = true;
+            }
+        }
+        for (const auto& [k, vBase] : baseMap) {
+            if (discoMap.find(k) == discoMap.end()) {
+                const auto itLocal = local.find(k);
+                if (itLocal != local.end() && itLocal->second == vBase) {
+                    local.erase(itLocal);
+                    cambio = true;
+                }
+            }
+        }
+    };
+    fusionarMapa(datos_.estadoEscenas, baseProyectoDisco_.escenas, disco.escenas);
+    fusionarMapa(datos_.estadoVentanas, baseProyectoDisco_.estadoVentanas,
+                 disco.estadoVentanas);
+    fusionarMapa(datos_.modsProyecto, baseProyectoDisco_.mods, disco.mods);
+
+    baseProyectoDisco_.version = disco.version;
+    baseProyectoDisco_.ventanaCamarasAbierta = disco.ventanaCamarasAbierta;
+    baseProyectoDisco_.gizmoOperacion = disco.gizmoOperacion;
+    baseProyectoDisco_.gizmoGlobal = disco.gizmoGlobal;
+    baseProyectoDisco_.camaraActivaId = disco.camaraActivaId;
+    baseProyectoDisco_.camaraEdicion = disco.camaraEdicion;
+    baseProyectoDisco_.escenaAbierta = disco.escenaAbierta;
+    baseProyectoDisco_.escenas = disco.escenas;
+    baseProyectoDisco_.dimension = disco.dimension;
+    baseProyectoDisco_.estadoVentanas = disco.estadoVentanas;
+    baseProyectoDisco_.mods = disco.mods;
+    return cambio;
 }
 
 // ============================================================================
@@ -260,7 +387,14 @@ void EditorConfig::guardarGeneral(const std::string& ruta) {
     g.sensibilidadCamara = datos_.sensibilidadCamara;
     g.sensibilidadMovimientoCamara = datos_.sensibilidadMovimientoCamara;
     g.volumenMaestro = datos_.volumenMaestro;
+    g.escalaInterfaz = datos_.escalaInterfaz;
     g.apariencia = datos_.apariencia;
+    if (datos_.perfilesAtajos.global3D == MapaAtajosEditor::porDefecto3D() &&
+        datos_.atajosEditor != MapaAtajosEditor::porDefecto3D()) {
+        datos_.perfilesAtajos.global3D = datos_.atajosEditor;
+    }
+    g.perfilesAtajos = datos_.perfilesAtajos;
+    g.atajosEditor = datos_.perfilesAtajos.global3D;
     g.mods = datos_.modsMotor;
 
     ConfigPersistence::guardarGeneral(g, ruta);
@@ -272,17 +406,68 @@ void EditorConfig::guardarGeneral(const std::string& ruta) {
 
 void EditorConfig::guardarProyecto(const std::string& nombreProyecto,
                                    const std::string& ruta) {
+    const std::string rutaReal =
+        ruta.empty() ? ProjectPaths::rutaConfiguracionProyecto(nombreProyecto) : ruta;
     ConfigPersistence::Proyecto p;
     p.version = datos_.version;
     p.ventanaCamarasAbierta = datos_.ventanaCamarasAbierta;
     p.gizmoOperacion = datos_.gizmoOperacion;
     p.gizmoGlobal = datos_.gizmoGlobal;
     p.camaraActivaId = datos_.camaraActivaId;
+    p.camaraEdicion = datos_.camaraEdicion;
+    p.escenaAbierta = datos_.escenaAbierta;
+    p.escenas = datos_.estadoEscenas;
+    // La escena abierta tambien queda en el mapa, asi su estado sobrevive
+    // aunque la proxima vez se abra otra.
+    if (!datos_.escenaAbierta.empty())
+        p.escenas[datos_.escenaAbierta] = {datos_.camaraActivaId, datos_.camaraEdicion};
     p.dimension = datos_.dimension;
     p.estadoVentanas = datos_.estadoVentanas;
     p.mods = datos_.modsProyecto;
 
-    ConfigPersistence::guardarProyecto(p, nombreProyecto, ruta);
+    ConfigPersistence::Proyecto base;
+    const ConfigPersistence::Proyecto* ptrBase = nullptr;
+    if (tieneBaseProyectoDisco_ && rutaBaseProyectoDisco_ == rutaReal) {
+        base.version = baseProyectoDisco_.version;
+        base.ventanaCamarasAbierta = baseProyectoDisco_.ventanaCamarasAbierta;
+        base.gizmoOperacion = baseProyectoDisco_.gizmoOperacion;
+        base.gizmoGlobal = baseProyectoDisco_.gizmoGlobal;
+        base.camaraActivaId = baseProyectoDisco_.camaraActivaId;
+        base.camaraEdicion = baseProyectoDisco_.camaraEdicion;
+        base.escenaAbierta = baseProyectoDisco_.escenaAbierta;
+        base.escenas = baseProyectoDisco_.escenas;
+        base.dimension = baseProyectoDisco_.dimension;
+        base.estadoVentanas = baseProyectoDisco_.estadoVentanas;
+        base.mods = baseProyectoDisco_.mods;
+        ptrBase = &base;
+    }
+
+    const ConfigPersistence::Proyecto resultado =
+        ConfigPersistence::guardarProyectoFusionado(p, ptrBase, nombreProyecto, rutaReal);
+    datos_.ventanaCamarasAbierta = resultado.ventanaCamarasAbierta;
+    datos_.gizmoOperacion = resultado.gizmoOperacion;
+    datos_.gizmoGlobal = resultado.gizmoGlobal;
+    datos_.camaraActivaId = resultado.camaraActivaId;
+    datos_.camaraEdicion = resultado.camaraEdicion;
+    datos_.escenaAbierta = resultado.escenaAbierta;
+    datos_.estadoEscenas = resultado.escenas;
+    datos_.dimension = resultado.dimension;
+    datos_.estadoVentanas = resultado.estadoVentanas;
+    datos_.modsProyecto = resultado.mods;
+
+    baseProyectoDisco_.version = resultado.version;
+    baseProyectoDisco_.ventanaCamarasAbierta = resultado.ventanaCamarasAbierta;
+    baseProyectoDisco_.gizmoOperacion = resultado.gizmoOperacion;
+    baseProyectoDisco_.gizmoGlobal = resultado.gizmoGlobal;
+    baseProyectoDisco_.camaraActivaId = resultado.camaraActivaId;
+    baseProyectoDisco_.camaraEdicion = resultado.camaraEdicion;
+    baseProyectoDisco_.escenaAbierta = resultado.escenaAbierta;
+    baseProyectoDisco_.escenas = resultado.escenas;
+    baseProyectoDisco_.dimension = resultado.dimension;
+    baseProyectoDisco_.estadoVentanas = resultado.estadoVentanas;
+    baseProyectoDisco_.mods = resultado.mods;
+    rutaBaseProyectoDisco_ = rutaReal;
+    tieneBaseProyectoDisco_ = true;
 }
 
 // ============================================================================

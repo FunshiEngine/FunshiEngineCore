@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,7 +30,7 @@
 // main le pregunta por frame y ella es la unica fuente de verdad sobre cuando
 // hay que mostrar menu, correr la escena o simular.
 //
-// Es una orquestacion PURA de estado (sin ImGui ni pila grafica): recibe un
+// Es una orquestacion PURA de estado (sin ImGui ni OpenGL): recibe un
 // puntero no propietario a la maquina de estados y solo la transiciona.
 // Por eso se puede probar headless igual que EditorConfig.
 class OrquestadorEstadoGUI {
@@ -72,6 +72,10 @@ public:
     void iniciarJuego() noexcept;
     void solicitarReset() noexcept;
     bool consumirSolicitudReset() noexcept;
+    // Solicitud de consumo unico para ocultar los paneles del editor al iniciar
+    // Play o Depuracion (equivalente a pulsar la tecla de ocultar). El usuario
+    // puede volver a mostrar el editor en cualquier momento.
+    bool consumirSolicitudOcultarEditor() noexcept;
 
     // Reflejos por frame (lo que main pregunta en el bucle):
     bool menuDebeEstarVisible() const noexcept;   // MainMenu activo
@@ -98,6 +102,7 @@ private:
     // se limpia al entrar/salir de play para que nunca quede heredada.
     bool simulacionPausada_ = false;
     bool solicitudReset_ = false;
+    bool solicitudOcultarEditor_ = false;
 };
 
 #endif // ORQUESTADOR_ESTADO_GUI_H

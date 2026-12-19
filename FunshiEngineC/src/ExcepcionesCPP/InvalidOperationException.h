@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,6 +23,6 @@ using namespace std;
 
 class InvalidOperationException : public RuntimeException {
 public:
-	InvalidOperationException(string msg) : RuntimeException(msg + " No es posible realizar la Operacion", "InvalidOperationException") {}
+    InvalidOperationException(string msg) : RuntimeException(msg + " No es posible realizar la Operacion", "InvalidOperationException") {}
 };
 #endif

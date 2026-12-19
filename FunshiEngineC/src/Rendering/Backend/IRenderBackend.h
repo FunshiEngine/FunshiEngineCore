@@ -51,71 +51,84 @@ struct MeshData {
     std::size_t bitangentCount = 0;
     const unsigned int* indices = nullptr;
     std::size_t indexCount = 0;
+    // Skinning esqueletico opcional: 4 floats por vertice (indices y pesos).
+    const float* boneIds = nullptr;
+    std::size_t boneIdCount = 0;
+    const float* boneWeights = nullptr;
+    std::size_t boneWeightCount = 0;
 };
 
-// Pixels RGBA8 sin firmar de una imagen CPU (para subir texturas 2D).
+// Filtro de muestreo de texturas 2D: Linear suaviza texels (por defecto),
+// Nearest conserva bordes nitidos de sprites pixel-art / arcade.
+enum class TextureFilter { Linear, Nearest };
+
+// Formato de los pixels de una imagen 2D. RGBA8 es el color general; R8 y R16
+// son mascaras y alturas de terreno. El backend traduce el formato a su API.
+enum class TextureFormat { RGBA8, R8, R16 };
+
+// Bytes por pixel de un formato.
+constexpr int bytesPorPixel(TextureFormat formato) {
+    return formato == TextureFormat::RGBA8 ? 4 : (formato == TextureFormat::R16 ? 2 : 1);
+}
+
+// Pixels de una imagen CPU (para subir texturas 2D), en el formato indicado
+// (RGBA8 si no se dice otro).
 struct Image2D {
     int width = 0;
     int height = 0;
     const unsigned char* pixels = nullptr;
+    TextureFormat format = TextureFormat::RGBA8;
     // Genera la cadena de mipmaps (muestreo trilinear al minificar). Si el
     // backend no puede generarlos cae a lineal (solo el nivel base).
     bool generateMipmaps = false;
+    TextureFilter filter = TextureFilter::Linear;
+    bool clampToEdge = false;
 };
 
 // Funcion de comparacion de profundidad, en los terminos de la interfaz (no los
-// de GL). Solo se exponen las dos que el engine usa: la base del pipeline
-// (GL_LESS, la que deja applyBaseState) y la que acepta un fragmento en el
-// plano lejano (GL_LEQUAL), que es como se dibuja el fondo del Skybox.
+// de ninguna API). Solo se exponen las dos que el engine usa: la base del
+// pipeline y la que acepta un fragmento en el plano lejano (fondo del Skybox).
 enum class DepthFunc { Less, LessEqual };
 constexpr DepthFunc kDepthFuncLess = DepthFunc::Less;
 constexpr DepthFunc kDepthFuncLessEqual = DepthFunc::LessEqual;
 
+// Modo de mezcla del lote. "Alfa" es la mezcla normal; "aditivo" suma el color
+// (fuego, chispas, humo caliente). El consumidor del batch elige el modo.
+enum class BlendMode { Alpha, Additive };
+constexpr BlendMode kBlendModeAlpha = BlendMode::Alpha;
+constexpr BlendMode kBlendModeAdditive = BlendMode::Additive;
+
 // Contrato de backend grafico. Los recursos se crean/destruyen por handle y
 // las operaciones de dibujado son el pipeline moderno completo: no queda
-// superficie fixed-function (ni glBegin/glEnd, ni stack de matrices, ni
-// luces de estado fijo). Los consumidores de la capa de entidades nunca ven la
-// API grafica: todo pasa por aca (o por sus wrappers RAII).
+// superficie fixed-function. Los consumidores de la capa de entidades nunca ven
+// la API grafica: todo pasa por aca (o por sus wrappers RAII).
+//
+// Las capacidades opcionales tienen implementacion por defecto que no dibuja:
+// un backend que no las soporta sigue cumpliendo el contrato. Asi una API nueva
+// puede incorporarse sin tocar el motor y sin condicionales por API.
 class IRenderBackend {
 public:
     virtual ~IRenderBackend() = default;
 
-    // Prepara el backend para dibujar.
-    //
-    // ventanaNativa es el puntero opaco de la ventana del sistema (el
-    // GLFWwindow del motor). El backend lo necesita porque es quien crea la
-    // superficie sobre la que dibuja: con la ventana sin contexto grafico, la
-    // superficie la crea el backend y no hay otro modo de llegar a ella.
-    //
-    // Devuelve false si el backend no esta disponible (no hay API grafica en
-    // la maquina, no se pudo crear el dispositivo, ...). Devuelve true si el
-    // motor puede seguir: un backend que dibuja nada tambien puede arrancar.
-    virtual bool init(void* ventanaNativa) = 0;
+    // Prepara el backend para dibujar. ventanaNativa es el puntero opaco de la
+    // ventana del sistema; el backend crea la superficie sobre la que dibuja.
+    // El valor por defecto permite arrancar cuando no hay ventana (headless).
+    virtual bool init(void* ventanaNativa = nullptr) = 0;
     virtual bool available() const = 0;
 
-    // Limite de frame.
-    //
-    // beginFrame abre el frame: el backend prepara lo que necesita para
-    // dibujar en el (en una API con swapchain, la imagen siguiente). endFrame
-    // lo cierra: el backend envia lo dibujado y muestra el resultado.
-    //
-    // El motor no sabe nada de como se hace: el intercambio de buffers es un
-    // detalle de la API, no del motor. Por eso el limite de frame es parte
-    // del contrato y no un detalle del bucle principal.
+    // Limite de frame: beginFrame abre y endFrame cierra cada frame.
     virtual void beginFrame() = 0;
     virtual void endFrame() = 0;
 
-    // --- Malla GPU (VAO/VBO/EBO o su analogo nativo) -------------------------
+    // --- Malla GPU ------------------------------------------------------------
     virtual Handle createMesh(const MeshData& data) = 0;
     virtual void destroyMesh(Handle mesh) = 0;
-    virtual void drawMesh(Handle mesh, unsigned int indexCount) = 0;
+    // Dibuja un rango del EBO: firstIndex es el primer elemento e indexCount
+    // cuantos se dibujan. Con 0 y el total, dibuja la malla entera.
+    virtual void drawMesh(Handle mesh, unsigned int firstIndex,
+                          unsigned int indexCount) = 0;
 
-    // --- Batch de lineas (buffer de la geometria expandida por LineBuilder) ---
-    // Los vertices vienen en el layout de LineBuilder (12 floats: inicio, fin,
-    // lado, avance, rgba) y se dibujan como triangulos (la expansion a quads
-    // es lo que reemplaza al dibujado de lineas de ancho fijo). update vuelve
-    // a subir el buffer del mismo recurso, que es el caso por frame de la
-    // grilla y los marcadores.
+    // --- Batch de lineas (geometria expandida por LineBuilder) ----------------
     virtual Handle createLineBatch(const float* vertices,
                                    std::size_t vertexCount) = 0;
     virtual void destroyLineBatch(Handle batch) = 0;
@@ -123,22 +136,42 @@ public:
                                  std::size_t vertexCount) = 0;
     virtual void drawLineBatch(Handle batch, unsigned int vertexCount) = 0;
 
-    // --- Textura 2D ----------------------------------------------------------
+    // --- Batch de particulas (geometria expandida por ParticulasBuilder) ------
+    virtual Handle createParticulasBatch(const float*, std::size_t) {
+        return kInvalidHandle;
+    }
+    virtual void destroyParticulasBatch(Handle) {}
+    virtual void updateParticulasBatch(Handle, const float*, std::size_t) {}
+    virtual void drawParticulasBatch(Handle, unsigned int) {}
+
+    // --- Textura 2D -----------------------------------------------------------
     virtual Handle createTexture2D(const Image2D& image) = 0;
     virtual void destroyTexture2D(Handle texture) = 0;
-    // Bindeo del sampleo en la unidad indicada (la unidad 0 es la primera).
     virtual void bindTexture2D(Handle texture, int unit) = 0;
-    // Reescribe el contenido de una textura 2D ya creada. Si las dimensiones de
-    // la imagen coinciden con las de la textura, sube solo la region
-    // modificada sin reasignar el almacenamiento; si cambian, el backend
-    // reasigna. Pensado para fuentes que entregan un bitmap nuevo por frame
-    // (p. ej. la vista web offscreen), evitando crear/destruir la textura cada
-    // frame.
     virtual void updateTexture2D(Handle texture, const Image2D& image) = 0;
+    // Reescribe un rectangulo de una textura ya creada (pincel de terreno).
+    virtual void updateTexture2DRegion(Handle, int, int, const Image2D&) {}
+
+    // --- Arreglo de texturas 2D ------------------------------------------------
+    struct DescArregloTexturas2D {
+        int width = 0;
+        int height = 0;
+        int layers = 0;
+        TextureFormat format = TextureFormat::RGBA8;
+        TextureFilter filter = TextureFilter::Linear;
+        bool generateMipmaps = false;
+        bool clampToEdge = false;
+    };
+    virtual Handle createTexture2DArray(const DescArregloTexturas2D&) {
+        return kInvalidHandle;
+    }
+    virtual void destroyTexture2DArray(Handle) {}
+    virtual void bindTexture2DArray(Handle, int /*unit*/) {}
+    virtual void updateTexture2DArray(Handle, int /*capa*/, int /*x*/, int /*y*/,
+                                      const Image2D&) {}
+    virtual void generateMipmaps2DArray(Handle) {}
 
     // --- Textura Cubemap -----------------------------------------------------
-    // 6 imagenes, una por cara (+X, -X, +Y, -Y, +Z, -Z). Todas deben tener
-    // las mismas dimensiones y formato RGBA8.
     struct ImageCube {
         int width = 0;
         int height = 0;
@@ -148,29 +181,24 @@ public:
     };
     virtual Handle createTextureCube(const ImageCube& image) = 0;
     virtual void destroyTextureCube(Handle texture) = 0;
-    // Bindeo del sampleo del cubemap en la unidad indicada (la unidad 0 es la
-    // primera). Con kInvalidHandle la unidad queda sin cubemap: la textura se
-    // desvincula. Es lo que evita que un sampler de otra clase (por ejemplo
-    // uno de 2D) lea en esa unidad un cubemap que quedo de otra pasada.
     virtual void bindTextureCube(Handle texture, int unit) = 0;
 
     // --- Programa de shaders (pipeline moderno) ------------------------------
     // El motor pide un programa por tipo (Contrato::ShaderKind) y el backend lo
     // construye con su propio dialecto: el fuente GLSL (o SPIR-V, o el que
-    // corresponda) vive en el backend, no en el motor, porque cada API tiene
-    // reglas distintas de version, de empaquetado de uniformes y de samplers.
-    // createProgram puede lanzar (falla de compilacion/limite): la excepcion
-    // es especifica del backend (ShaderCompile/Link/Unavailable) pero el
-    // contrato no impone un tipo.
+    // corresponda) vive en el backend, no en el motor.
     virtual Handle createProgram(Contrato::ShaderKind kind) = 0;
     virtual void destroyProgram(Handle program) = 0;
     virtual void useProgram(Handle program) = 0;
-    // Localizador de un uniforme por nombre. El valor es un token opaco del
-    // backend (en una API con uniforms por bloque puede ser un offset, no un
-    // indice de location): el motor solo lo reenvia a los setUniform*. -1
+    // Token opaco: en una API con uniforms por bloque puede ser un offset; -1
     // significa que el programa no expone ese uniforme.
     virtual int uniformLocation(Handle program, const char* name) = 0;
     virtual void setUniformMat4(int location, const glm::mat4& value) = 0;
+    // Arreglo contiguo de matrices (uBones[MAX_BONES] para skinning en GPU).
+    virtual void setUniformMat4Array(int location, const glm::mat4* values,
+                                     int count) {
+        if (count > 0 && values) setUniformMat4(location, values[0]);
+    }
     virtual void setUniformMat3(int location, const glm::mat3& value) = 0;
     virtual void setUniformVec3(int location, const glm::vec3& value) = 0;
     virtual void setUniformVec4(int location, const float* value) = 0;
@@ -182,68 +210,46 @@ public:
     virtual void destroyRenderTarget(Handle target) = 0;
     virtual void bindRenderTarget(Handle target) = 0;
     virtual void bindDefaultFramebuffer() = 0;
-    // Handle de la textura de color del target (para mostrarla como ImTextureID).
     virtual Handle renderTargetColorTexture(Handle target) const = 0;
-    // Handle como descriptor opaco para la GUI (ImGui::Image): el backend
-    // devuelve el identificador que su API necesita para que la GUI pueda
-    // dibujar esa textura. La GUI nunca ve el valor concreto, solo lo reenvia
-    // como ImTextureID.
+
+    // --- Objetivo de profundidad (mapas de sombras) ---------------------------
+    virtual Handle createDepthTarget(int /*size*/) { return kInvalidHandle; }
+    virtual Handle createDepthTargetCubo(int /*size*/) { return kInvalidHandle; }
+    virtual void bindDepthTargetCuboFace(Handle, int /*cara*/) {}
+    virtual void destroyDepthTarget(Handle) {}
+    virtual void bindDepthTarget(Handle) {}
+    virtual Handle depthTargetTexture(Handle) const { return kInvalidHandle; }
+
+    // Handle opaco para la GUI (ImGui::Image): la GUI solo lo reenvia.
     virtual void* imguiTextureId(Handle texture) const = 0;
 
     // --- Estado de la pasada y del framebuffer -------------------------------
-    // Viewport del framebuffer actual: lo necesitan la pasada principal y las
-    // vistas previas (cada una con su propio encuadre).
     virtual void setViewport(int x, int y, int width, int height) = 0;
-    // Limpia el framebuffer actual con el fondo dado (color + profundidad).
     virtual void clearScreen(const float color[3]) = 0;
-    // Estado base de un contexto recien creado: test de profundidad y
-    // multisample. Se llama una vez al arrancar, despues de crear el contexto y
-    // antes del bucle.
     virtual void applyBaseState() = 0;
-    // Color de limpieza del framebuffer. clearScreen(null) limpia con este
-    // color sin tocarlo.
     virtual void setClearColor(const float color[3]) = 0;
-    // Info del GPU/contexto (API, version, driver) como texto para los logs de
-    // arranque de la ventana.
     virtual const char* diagnosticoGPU() const = 0;
-    // Blend del framebuffer. Lo necesitan las lineas con alpha por vertice del
-    // pipeline moderno (el difuminado de la grilla se funde con el fondo). No
-    // se confunde con el suavizado de lineas: el ancho de linea no se toma de
-    // un parametro de estado, lo calcula el shader.
     virtual void setBlendEnabled(bool enabled) = 0;
-
-    // --- Estado de profundidad (para el cielo: depth test on + depth mask off)
+    virtual void setBlendMode(BlendMode /*mode*/) {}
     virtual void setDepthTestEnabled(bool enabled) = 0;
     virtual void setDepthMask(bool enabled) = 0;
-    // Funcion de comparacion de profundidad. Vive en el backend porque es
-    // estado puro de la API. La necesita la pasada del cubemap del Skybox, que
-    // dibuja en el plano lejano (NDC z = 1.0, el mismo valor con el que se
-    // limpia el z-buffer): con la comparacion por defecto (Less) ese empate se
-    // descarta y el fondo no se dibuja. Se usan las constantes de abajo para no
-    // filtrar valores de la API a la capa de escena.
     virtual void setDepthFunc(DepthFunc func) = 0;
 
+    // Dibujo en aristas (vista "Malla" del editor). Una API sin este modo
+    // devuelve false y el setter no hace nada.
+    virtual bool supportsWireframe() const { return false; }
+    virtual void setWireframeEnabled(bool /*enabled*/) {}
+
     // --- Pasada a pantalla completa (sin atributos) ---------------------------
-    // Dibuja un triangulo que cubre el viewport con el programa YA en uso. El
-    // vertex shader lo arma con el indice de vertice y no lee atributos, asi
-    // que no lleva geometria ni buffer. Va por el backend porque cada API
-    // exige su propio estado ligado para poder dibujar.
     virtual void drawFullscreenTriangle() = 0;
 };
 
-// Backend activo del engine.
-//
-// Por defecto es el backend nulo: el motor define el contrato de render pero
-// no implementa ninguna API grafica, que es justamente la parte que este
-// repositorio deja por implementar. Un backend de verdad se instala con
-// instalarBackend() antes de arrancar el bucle.
+// Backend activo del engine. Por defecto es el backend nulo; un backend real
+// se instala con instalarBackend() antes de arrancar el bucle.
 IRenderBackend& activeBackend();
 
-// Reemplaza el backend activo. La propiedad pasa al motor, que lo destruye al
-// ser reemplazado o al salir. nullptr restaura el backend nulo.
-//
-// Permite que otro repositorio (o una prueba headless con un backend de
-// mentira) inyecte su implementacion del contrato.
+// Reemplaza el backend activo. La propiedad pasa al motor. nullptr restaura
+// el backend nulo. Permite inyectar otra API o un backend de prueba headless.
 void instalarBackend(std::unique_ptr<IRenderBackend> backend);
 
 } // namespace Backend

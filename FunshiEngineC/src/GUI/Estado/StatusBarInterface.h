@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,16 +21,21 @@
 
 #include "../GeneralUserInterface.h"
 #include "../../Behaviour/ScriptRuntime.h"
+#include "LineasConsola.h"
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 class SceneRegistry;
 class EditorEventBus;
 
-// Ventana "Estado": muestra el toolchain externo (compilador C++, javac,
-// libjvm, cache de artefactos) y el estado de los scripts de la escena
-// como lineas de log simples.
+// Registro del editor: muestra el toolchain externo (compilador C++, javac,
+// libjvm, cache de artefactos), el estado de los scripts de la escena y los
+// diagnosticos. Se dibuja dentro de la pestana "Registro" de la Consola.
 class StatusBarInterface : public GeneralUserInterface {
 private:
     SceneRegistry* scene_ = nullptr;
@@ -41,21 +46,52 @@ private:
     std::size_t total_ = 0;
     std::vector<ScriptRuntime::ResultadoCarga> resultados_;
     bool toolchainListo_ = false;
+    bool toolchainEnCurso_ = false;
     ScriptRuntime::EstadoHerramientas toolchain_;
+    struct EstadoToolchainAsync {
+        std::mutex mtx;
+        bool listo = false;
+        ScriptRuntime::EstadoHerramientas datos;
+    };
+    std::shared_ptr<EstadoToolchainAsync> toolchainAsync_ =
+        std::make_shared<EstadoToolchainAsync>();
     // Mensaje temporal para feedback (p. ej. exportacion).
     std::string mensajeTemporal_;
     float temporizadorMensaje_ = 0.0f;
     // Canal de GUI interna (lo posee GUIManager; puntero NO propietario).
     EditorEventBus* busEditor = nullptr;
-    // Ultimo estado publicado en el bus (evita republicar en cada frame);
-    // se inicializa con el estado de fabrica para no notificar la restauracion.
-    bool estadoPublicado_ = false;
     // Respaldo del log de diagnosticos: ruta del archivo y si hay uno vigente.
+    // Respaldo de "Limpiar": al lado del archivo del log vigente (cada proyecto
+    // tiene el suyo). Se recalcula cuando el registro cambia de archivo.
     std::filesystem::path rutaRespaldo_;
+    std::filesystem::path archivoLogVisto_;
     bool hayRespaldo_ = false;
 
-    void dibujarToolchain();
-    void dibujarDiagnosticos();
+    // Registro de la Consola: filtros por nivel, busqueda y la linea elegida
+    // (por su nivel y texto, que no cambian al llegar mensajes nuevos).
+    bool nivelesVisibles_[3] = {true, true, true};
+    char busqueda_[128] = "";
+    std::string elegida_;
+    int cantidades_[3] = {0, 0, 0};
+
+    // Cache de lineas agrupadas: solo se reconstruye cuando cambian los
+    // diagnosticos, el estado de compilacion, el mensaje temporal, el idioma o
+    // vence el intervalo corto de refresco de scripts en escena.
+    std::vector<LineasConsola::Linea> lineasCache_;
+    bool cacheLineasValida_ = false;
+    std::uint64_t ultimaRevisionDiag_ = 0;
+    std::uint64_t revisionEstadoLocal_ = 0;
+    std::uint64_t ultimaRevisionLocal_ = 0;
+    std::size_t ultimoIdioma_ = 0;
+    std::chrono::steady_clock::time_point ultimoRefrescoEscena_{};
+
+    // Junta en lineas el toolchain, los scripts de la escena, los
+    // diagnosticos y el mensaje temporal, con los repetidos agrupados.
+    const std::vector<LineasConsola::Linea>& obtenerLineasCacheadas();
+    std::vector<LineasConsola::Linea> recogerLineas();
+    void limpiarRegistro();
+    void recuperarRegistro();
+    void revisarArchivoLog();
 
 public:
     explicit StatusBarInterface(bool stateGUI);
@@ -71,6 +107,9 @@ public:
     // Muestra un mensaje temporal en la barra de estado (p. ej. resultado de exportacion).
     void mostrarMensaje(const std::string& mensaje);
 
+    // Controles del registro en la barra de la Consola: Limpiar, Recuperar,
+    // filtros por nivel con su cantidad y buscador a la derecha.
+    void dibujarBarraRegistro();
     void contentGUI() override;
     void printGUI() override;
 };

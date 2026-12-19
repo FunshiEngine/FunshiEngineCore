@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,16 +18,17 @@
 */
 // Pruebas headless del cache de texturas (TextureManager): imagen compartida,
 // decode unico por path, fallos y eviccion, con un loader artificial. Sin la
-// pila grafica (el upload a GPU TexturaGPU no vive aqui) ni stb_image. Solo std
+// pila grafica (el upload a GPU TextureGL no vive aqui) ni stb_image. Solo std
 // C++17.
 
 #include <iostream>
 #include <memory>
 #include <string>
 
-#include "../FunshiEngineC/src/Assets/Image.h"
-#include "../FunshiEngineC/src/Assets/TextureException.h"
-#include "../FunshiEngineC/src/Assets/TextureManager.h"
+#include "../FunshiEngineC/src/Assets/Imagenes/Image.h"
+#include "../FunshiEngineC/src/Assets/Imagenes/StbImageLoader.h"
+#include "../FunshiEngineC/src/Assets/Imagenes/TextureException.h"
+#include "../FunshiEngineC/src/Assets/Imagenes/TextureManager.h"
 
 namespace {
 int total = 0;
@@ -147,19 +148,85 @@ void testTextureManager() {
     d.reset();
     {
         auto retenido = manager.getTexture("Texturas/Muro.png"); // use_count 2
+        const std::uint64_t verAntes = manager.version();
         manager.clearUnusedTextures();
         CHECK(manager.containsTexture("Texturas/Muro.png"),
               "imagen retenida sobrevive a clearUnusedTextures");
+        CHECK(manager.version() > verAntes,
+              "clearUnusedTextures incrementa version cuando libera entradas sin uso");
+        const std::uint64_t verSinCambios = manager.version();
+        manager.clearUnusedTextures();
+        CHECK(manager.version() == verSinCambios,
+              "clearUnusedTextures no incrementa version si no libera ninguna entrada");
     }
+    const std::uint64_t verAntesFinal = manager.version();
     manager.clearUnusedTextures();
     CHECK(!manager.containsTexture("Texturas/Muro.png"),
           "imagen sin usuarios externos se evicta");
+    CHECK(manager.version() == verAntesFinal + 1,
+          "evictar la ultima textura invalida version para caches GPU");
 }
 
 } // namespace
 
+// El volteo vertical del loader de imagenes invierte las filas: es lo que
+// espera OpenGL (la primera fila abajo) y se hace sobre la imagen decodificada
+// para no depender del estado global de la libreria.
+void testVolteoVertical() {
+    Image imagen;
+    imagen.width = 2;
+    imagen.height = 2;
+    imagen.channels = 4;
+    imagen.pixels = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+
+    StbImageLoader::voltearVertical(imagen);
+
+    CHECK(imagen.pixels[0] == 9 && imagen.pixels[1] == 10 &&
+              imagen.pixels[2] == 11 && imagen.pixels[3] == 12,
+          "tras el volteo la primera fila es la ultima de la imagen");
+    CHECK(imagen.pixels[8] == 1 && imagen.pixels[9] == 2 &&
+              imagen.pixels[10] == 3 && imagen.pixels[11] == 4,
+          "tras el volteo la ultima fila es la primera de la imagen");
+    CHECK(imagen.pixels[4] == 13 && imagen.pixels[5] == 14 &&
+              imagen.pixels[6] == 15 && imagen.pixels[7] == 16,
+          "el volteo no altera el orden de los pixeles dentro de una fila");
+    CHECK(imagen.pixels.size() == 16, "el volteo no cambia el tamano de la imagen");
+}
+
+void testConservarSoloEIdInstancia() {
+    auto imgA = std::make_shared<Image>();
+    imgA->width = 1;
+    imgA->height = 1;
+    imgA->pixels = {255, 0, 0, 255};
+
+    auto imgB = std::make_shared<Image>();
+    imgB->width = 1;
+    imgB->height = 1;
+    imgB->pixels = {0, 255, 0, 255};
+
+    CHECK(imgA->idInstancia != imgB->idInstancia,
+          "cada Image recibe un idInstancia monotonico unico");
+
+    TextureManager tm;
+    tm.putTexture("assets/compartida.png", imgA);
+    tm.putTexture("assets/exclusiva_escena_a.png", imgB);
+    imgA.reset();
+    imgB.reset();
+
+    const std::uint64_t idCompartida = tm.getTexture("assets/compartida.png")->idInstancia;
+    tm.conservarSolo({"assets/compartida.png"});
+    CHECK(tm.containsTexture("assets/compartida.png"),
+          "conservarSolo retiene texturas compartidas entre escenas");
+    CHECK(!tm.containsTexture("assets/exclusiva_escena_a.png"),
+          "conservarSolo evicta texturas no referenciadas por la nueva escena");
+    CHECK(tm.getTexture("assets/compartida.png")->idInstancia == idCompartida,
+          "la textura compartida conserva su misma instancia sin re-decodificar");
+}
+
 int main() {
     testTextureManager();
+    testVolteoVertical();
+    testConservarSoloEIdInstancia();
 
     std::cout << "Resultado: " << (total - fallos) << "/" << total << " OK"
               << std::endl;

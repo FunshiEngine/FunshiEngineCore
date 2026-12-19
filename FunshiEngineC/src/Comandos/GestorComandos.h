@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -69,6 +69,7 @@ public:
 
     bool puedeDeshacer() const noexcept { return !historialDeshacer.empty(); }
     bool puedeRehacer() const noexcept { return !historialRehacer.empty(); }
+    size_t cantidadDeshacer() const noexcept { return historialDeshacer.size(); }
 
     void limpiar() {
         historialDeshacer.clear();

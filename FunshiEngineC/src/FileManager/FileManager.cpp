@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -43,6 +43,7 @@
 #include "FileSystemWatcher.h"
 #include "../GestorDeArchivos/Carpeta.h"
 #include "../Herramientas/PathUtils.h"
+#include "../Herramientas/TreeGUI/TreeGUI.h"
 
 namespace {
 // Busca pre-orden la primera Carpeta cuya ruta completa coincida.
@@ -63,15 +64,9 @@ Carpeta* buscarPreOrden(ArbolEnlazado<File*>* arbol,
     }
     if (arbol->isInternal(current)) {
         Carpeta* encontrado = nullptr;
-        // Recorrido directo de los hijos (sin TreeGUI, que es de GUI): el
-        // FileManager no depende de ImGui ni del explorador dibujado.
-        ListaDE<TNodo<File*>*>* hijos = ((TNodo<File*>*)current)->getChilds();
-        Position<TNodo<File*>*>* hijo = hijos->first();
-        while (hijo) {
-            if (!encontrado)
-                encontrado = buscarPreOrden(arbol, hijo->getElement(), ruta);
-            hijo = (hijo != hijos->last()) ? hijos->next(hijo) : nullptr;
-        }
+        TreeIG::forEachChild((TNodo<File*>*)current, [&](Position<File*>* hijo) {
+            if (!encontrado) encontrado = buscarPreOrden(arbol, hijo, ruta);
+        });
         return encontrado;
     }
     return nullptr;
@@ -82,7 +77,7 @@ FileManager::FileManager(const std::string& pathProyect, const std::string& root
     : pathProyect(pathProyect),
       rootName(rootName.empty() ? "FunshiEngine-DATA" : rootName),
       gestor(new GestorDeArchivos(pathProyect, this->rootName)),
-      vigilante(new FileSystemWatcher(pathProyect)) {}
+      vigilante(pathProyect.empty() ? nullptr : new FileSystemWatcher(pathProyect)) {}
 
 FileManager::~FileManager() = default;
 
@@ -90,9 +85,13 @@ void FileManager::setProyecto(const std::string& nuevoPath, const std::string& n
     if (pathProyect == nuevoPath && rootName == nuevoRootName) return;
     pathProyect = nuevoPath;
     rootName = nuevoRootName.empty() ? "FunshiEngine-DATA" : nuevoRootName;
-    std::error_code ec;
-    std::filesystem::create_directories(pathProyect, ec);
-    vigilante = std::make_unique<FileSystemWatcher>(pathProyect);
+    if (pathProyect.empty()) {
+        vigilante.reset();
+    } else {
+        std::error_code ec;
+        std::filesystem::create_directories(pathProyect, ec);
+        vigilante = std::make_unique<FileSystemWatcher>(pathProyect);
+    }
     gestor->setTreeFilePath(pathProyect, rootName);
     FileSelection* sel = getSelection();
     sel->rutaVisible = pathProyect;
@@ -231,11 +230,40 @@ bool FileManager::abrirConAppPredeterminada(const std::string& ruta) {
     // xdg-open se desprende solo.
     pid_t pid = fork();
     if (pid == 0) {
+        setsid();
         execl("/usr/bin/xdg-open", "xdg-open", ruta.c_str(),
               static_cast<char*>(nullptr));
         _exit(127);
     }
     return pid >= 0;
+#endif
+}
+
+bool FileManager::abrirConAppExterna(const std::string& app, const std::string& ruta) {
+    if (app.empty() || ruta.empty()) return false;
+#if defined(_WIN32)
+    const std::string params = "\"" + ruta + "\"";
+    return ShellExecuteA(NULL, "open", app.c_str(), params.c_str(), NULL, SW_SHOW) > (HINSTANCE)32;
+#elif defined(__linux__)
+    // Validar existencia si se indico una ruta directa (con '/').
+    if (app.find('/') != std::string::npos && ::access(app.c_str(), X_OK) != 0) {
+        return false;
+    }
+    const long maxFd = ::sysconf(_SC_OPEN_MAX);
+    const int limiteFd = (maxFd > 3 && maxFd < 65536) ? static_cast<int>(maxFd) : 1024;
+    std::string appCopia = app;
+    std::string rutaCopia = ruta;
+    char* argv[] = {&appCopia[0], &rutaCopia[0], nullptr};
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::setsid();
+        for (int fd = 3; fd < limiteFd; ++fd) ::close(fd);
+        ::execvp(argv[0], argv);
+        _exit(127);
+    }
+    return pid >= 0;
+#else
+    return false;
 #endif
 }
 
@@ -309,7 +337,59 @@ std::string FileManager::nombreUnico(const std::string& carpetaDestino,
 }
 
 std::string FileManager::plantillaScript(const std::string& clase, bool esJava) {
-    if (esJava) {
+    return plantillaScriptLenguaje(clase, esJava ? "java" : "cpp");
+}
+
+std::string FileManager::plantillaScriptLenguaje(const std::string& clase,
+                                                 const std::string& lenguaje) {
+    if (lenguaje == "rust" || lenguaje == "rs") {
+        return
+            "// Script Rust compilado a cdylib via ABI C de FunshiEngineGL.\n"
+            "use funshi_sdk::*;\n"
+            "\n"
+            "#[derive(Default)]\n"
+            "pub struct " + clase + " {\n"
+            "    pub velocidad: f32,\n"
+            "}\n"
+            "\n"
+            "impl Comportamiento for " + clase + " {\n"
+            "    fn iniciar(&mut self, ctx: &Contexto) {\n"
+            "        if self.velocidad == 0.0 { self.velocidad = 5.0; }\n"
+            "        ctx.imprimir(\"Script Rust iniciado\");\n"
+            "    }\n"
+            "\n"
+            "    fn actualizar(&mut self, ctx: &Contexto, dt: f32) {\n"
+            "        let (mx, my) = ctx.input().eje2d(\"Mover\");\n"
+            "        if mx != 0.0 || my != 0.0 {\n"
+            "            ctx.propio().trasladar(mx * self.velocidad * dt, 0.0, my * self.velocidad * dt);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "\n"
+            "funshi_script!(" + clase + " {\n"
+            "    velocidad: f32,\n"
+            "});\n";
+    }
+    if (lenguaje == "kotlin" || lenguaje == "kt") {
+        return
+            "// Script Kotlin ejecutado en la JVM/ART compartida de FunshiEngineGL.\n"
+            "// Las propiedades var son editables como SerializeField en el inspector.\n"
+            "class " + clase + " : ScriptFunshi() {\n"
+            "    var velocidad: Float = 5.0f\n"
+            "\n"
+            "    override fun iniciar(objeto: Entidad) {\n"
+            "        imprimir(\"Script Kotlin iniciado en ${objeto.nombre}\")\n"
+            "    }\n"
+            "\n"
+            "    override fun actualizar(objeto: Entidad, dt: Float) {\n"
+            "        val (mx, my) = Input.eje2D(\"Mover\")\n"
+            "        if (mx != 0f || my != 0f) {\n"
+            "            objeto.trasladar(mx * velocidad * dt, 0f, my * velocidad * dt)\n"
+            "        }\n"
+            "    }\n"
+            "}\n";
+    }
+    if (lenguaje == "java") {
         return
             "// Script Java ejecutado por el motor via JNI (requiere compilar\n"
             "// el motor con -DFUNSHI_JAVA=ON). Los campos publicos son\n"

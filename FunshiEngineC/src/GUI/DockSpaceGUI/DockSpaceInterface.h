@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,14 +26,28 @@
 
 class DockSpaceInterface : public GeneralUserInterface {
 protected:
-	ImGuiID dockspaceId = 0;
-	std::unordered_map<std::string, ImGuiID> ultimoDockValido_;
+    ImGuiID dockspaceId = 0;
+    std::unordered_map<std::string, ImGuiID> ultimoDockValido_;
+    std::unordered_map<ImGuiID, ImGuiID> tabsGuardadasPorNodo_;
+    ImGuiID ventanaConFocoId_ = 0;
+    int framesRestaurarTabs_ = 0;
+
 public:
-	DockSpaceInterface(bool stateGUI);
-	virtual void initGUI() override;
-	virtual void contentGUI() override;
-	virtual void endGUI() override;
-	virtual void printGUI() override;
-	void repararVentanasFlotantes();
+    DockSpaceInterface(bool stateGUI);
+    virtual void initGUI() override;
+    virtual void contentGUI() override;
+    virtual void endGUI() override;
+    virtual void printGUI() override;
+    void repararVentanasFlotantes();
+
+    // Captura las pestanas activas de cada nodo del DockSpace y la ventana con
+    // foco al abandonar el espacio Escena, para restaurarlas al volver.
+    void capturarEstadoTabs();
+    void solicitarRestaurarEstadoTabs() noexcept;
+    void cancelarRestauracionTabs() noexcept;
+    bool restauracionTabsPendiente() const noexcept {
+        return framesRestaurarTabs_ > 0;
+    }
+    void aplicarRestauracionTabsSiPendiente();
 };
 #endif

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,17 +27,17 @@ class IPreviewMaterial;
 
 class SettingsMaterial : public SettingsComponent {
 private:
-	GameObject* gameObject;
-	int presetAplicado = -1;
-	// Vista previa de material (la esfera de muestra). Puede ser nullptr.
-	IPreviewMaterial* preview = nullptr;
+    GameObject* gameObject;
+    int presetAplicado = -1;
+    // Vista previa de material (la esfera de muestra). Puede ser nullptr.
+    IPreviewMaterial* preview = nullptr;
 
 public:
-	SettingsMaterial(GameObject* gameObject, IPreviewMaterial* preview = nullptr);
-	~SettingsMaterial();
+    SettingsMaterial(GameObject* gameObject, IPreviewMaterial* preview = nullptr);
+    ~SettingsMaterial();
 
-	virtual void showDataComponent() override;
-	virtual Component* getComponent() override;
+    virtual void showDataComponent() override;
+    virtual Component* getComponent() override;
 };
 
 #endif // SETTINGSMATERIAL_H

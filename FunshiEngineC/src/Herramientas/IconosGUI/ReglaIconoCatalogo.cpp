@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,7 +19,7 @@
 
 #include "ReglaIconoCatalogo.h"
 
-#include "../../Objetos/Componentes/CatalogoComponentes.h"
+#include "../../Objetos/Componentes/Nucleo/CatalogoComponentes.h"
 
 std::string ReglaIconoCatalogo::rutaIconoPara(
     const std::string& tipo) const {

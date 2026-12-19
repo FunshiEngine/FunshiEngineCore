@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -58,6 +58,11 @@ public:
     // siguiente al cambio de proyecto.
     void procesarCargaDiferida();
 
+    // Pide enfocar y seleccionar la pestana "Vista de escena" en cuanto el
+    // layout diferido haya cargado y la ventana exista en el DockSpace.
+    void pedirFocoVistaEscena() noexcept { enfocarVistaEscenaPendiente_ = true; }
+    void aplicarFocoVistaEscenaSiPendiente();
+
 private:
     // Ruta del layout vigente. ImGui guarda el puntero a este string, asi que
     // tiene que vivir toda la aplicacion (miembro de un objeto de vida
@@ -65,6 +70,7 @@ private:
     std::string ini_;
     ImGuiIO* io_ = nullptr;
     bool cargaPendiente_ = false;
+    bool enfocarVistaEscenaPendiente_ = false;
     std::string rutaCarga_;
 };
 

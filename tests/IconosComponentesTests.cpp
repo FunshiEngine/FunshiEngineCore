@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,7 +27,7 @@
 //     MSVC antepone ("class Transform"),
 //   - un tipo desconocido no devuelva icono ni reviente.
 //
-// Patron de autoria (ver AGENTS.md): CHECK definido en este archivo, sin
+// Patron de autoria (ver Skills): CHECK definido en este archivo, sin
 // dependencias de GUI, y salida final "OK/FALLOS: N comprobaciones".
 
 #include <iostream>
@@ -36,7 +36,7 @@
 
 #include "../FunshiEngineC/src/Herramientas/IconosGUI/ReglaIconoCatalogo.h"
 #include "../FunshiEngineC/src/Herramientas/IconosGUI/RutasIconos.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/CatalogoComponentes.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Nucleo/CatalogoComponentes.h"
 
 int total = 0;
 int fallos = 0;

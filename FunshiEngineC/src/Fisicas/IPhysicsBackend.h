@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,6 +25,11 @@
 
 class RigidBody;
 
+// Gravedad del mundo con la que arranca todo backend (m/s^2, eje Y hacia
+// arriba): la de la Tierra. Antes era -1, diez veces menor, y los objetos
+// caian como en camara lenta.
+constexpr float kGravedadPorDefectoY = -9.81f;
+
 struct ResultadoRaycast {
     bool  impacto = false;
     float distancia = 0.0f;
@@ -40,14 +45,15 @@ public:
     virtual void addRigidBody(RigidBody* body) = 0;
     virtual void removeRigidBody(RigidBody* body) = 0;
     // Sin comportamiento por defecto: cada backend declara que hace con los
-    // contactos y con la gravedad global.
+    // contactos y con la gravedad global. Un backend que no implemente esto
+    // no compila, en vez de heredar un valor silencioso.
     virtual std::vector<EventoContacto> tomarEventosContacto() = 0;
     // Gravedad global del mundo (el backend fija su valor inicial).
     virtual void fijarGravedad(float x, float y, float z) = 0;
     virtual void gravedad(float& x, float& y, float& z) const = 0;
     // Raycast / hitscan: dispara un rayo desde origen hacia direccion con
     // un alcance dado. Devuelve si hubo impacto, su distancia, punto y
-    // normal, y el collider golpeado.
+    // normal, y el collider golpeado. Default: sin impacto.
     virtual ResultadoRaycast raycast(float ox, float oy, float oz,
                                      float dx, float dy, float dz,
                                      float alcance) = 0;

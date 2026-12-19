@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,10 +22,15 @@
 #include "../SettingsComponent.h"
 #include "SelectorArchivoCubemap.h"
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/Skybox.h"
+#include "../../../Objetos/Componentes/Render/Skybox.h"
+
+class EditorController;
 
 class SettingsSkybox : public SettingsComponent {
     GameObject* gameObject;
+    // Para el boton que lleva a las propiedades de la escena (la niebla vive
+    // ahi). Puede ser nullptr: entonces solo se muestra el aviso.
+    EditorController* editor_;
     // Estado del modal de eleccion de cara. Vive en el panel (no global) para
     // que cada inspector tenga el suyo: se dibuja una vez por frame desde aca,
     // despues de los campos, y su resultado se aplica al frame de confirmacion.
@@ -41,10 +46,10 @@ class SettingsSkybox : public SettingsComponent {
     void sondearDimensiones(const std::string rutas[SelectorArchivoCubemap::kCaras]);
 
 public:
-    explicit SettingsSkybox(GameObject* gameObject);
+    explicit SettingsSkybox(GameObject* gameObject, EditorController* editor = nullptr);
 
     void showDataComponent() override;
-    Component* getComponent() override { return gameObject ? gameObject->getComponent<Skybox>() : nullptr; }
+    Component* getComponent() override { return objetivo<Skybox>(gameObject); }
 };
 
 #endif // SETTINGSSKYBOX_H

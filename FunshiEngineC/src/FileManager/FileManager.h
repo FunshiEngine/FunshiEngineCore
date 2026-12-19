@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -139,6 +139,9 @@ public:
     // sobre un archivo del grid). fork+exec sin shell en Linux (los nombres
     // pueden tener metacaracteres; system() no debe tocar mas shells).
     static bool abrirConAppPredeterminada(const std::string& ruta);
+    // Abre `ruta` pasando el archivo como argumento a un ejecutable/comando
+    // elegido por el usuario (p. ej. "code", "/usr/bin/kate", "notepad++.exe").
+    static bool abrirConAppExterna(const std::string& app, const std::string& ruta);
 
     // Lista una carpeta (sin seguir symlinks) rellenando `salida` con una
     // entrada por item. Devuelve false si la carpeta no se puede leer.
@@ -153,9 +156,10 @@ public:
     // archivo).
     static bool esDirectorio(const std::string& path);
 
-    // Plantilla de script para el explorador: `.cpp` (backend C++ con
-    // REFLECT_*) o `.java` (backend JNI). `clase` es el nombre sin extension.
+    // Plantilla de script para el explorador: `.cpp`, `.java`, `.rs` o `.kt`.
     static std::string plantillaScript(const std::string& clase, bool esJava);
+    static std::string plantillaScriptLenguaje(const std::string& clase,
+                                               const std::string& lenguaje);
 
 private:
     std::string pathProyect;

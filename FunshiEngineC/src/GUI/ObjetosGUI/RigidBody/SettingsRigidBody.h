@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,16 +20,22 @@
 #define SETTINGSRIGIDBODY_H
 #include "../SettingsComponent.h"
 #include "../../../Objetos/Componentes/RigidBody/RigidBody.h"
-#include "../../../Scenes/EditorController.h"
+#include "../../../Scenes/Editor/EditorController.h"
 
 class SettingsRigidBody : public SettingsComponent {
 protected:
-	RigidBody* myCollider;
-	EditorController* editor = nullptr;
+    RigidBody* myCollider;
+    EditorController* editor = nullptr;
 public:
-	explicit SettingsRigidBody(GameObject* objeto);
-	void setEditor(EditorController* editor);
-	void showDataComponent() override;
-	Component* getComponent() override { return myCollider; }
+    explicit SettingsRigidBody(GameObject* objeto);
+    void setEditor(EditorController* editor);
+    void showDataComponent() override;
+    bool tieneActivoEnCabecera() override;
+    bool activoEnCabecera() override;
+    void fijarActivoEnCabecera(bool activo) override;
+    void alFijarObjetivo() override {
+        if (auto* propio = dynamic_cast<RigidBody*>(objetivo_)) myCollider = propio;
+    }
+    Component* getComponent() override { return myCollider; }
 };
 #endif

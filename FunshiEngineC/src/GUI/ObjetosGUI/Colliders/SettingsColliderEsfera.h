@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,20 +21,26 @@
 #include "../SettingsComponent.h"
 #include "../Transform/SettingsTransform.h"
 #include "../../../Objetos/Componentes/Colliders/EsfereCollider.h"
-#include "../../../Scenes/EditorController.h"
+#include "../../../Scenes/Editor/EditorController.h"
 
 class SettingsColliderEsfera : public SettingsComponent {
 protected:
-	SettingsTransform* settingsTransform;
-	EsfereCollider* myCollider;
-	float newRadio;
-	EditorController* editor = nullptr;
+    SettingsTransform* settingsTransform;
+    EsfereCollider* myCollider;
+    float newRadio;
+    float radioAnterior_ = 0.0f;
+    bool editandoRadio_ = false;
+    EditorController* editor = nullptr;
+    void aplicarRadio(float nuevo, float anterior);
 public:
-	explicit SettingsColliderEsfera(GameObject* objeto);
-	~SettingsColliderEsfera();
+    explicit SettingsColliderEsfera(GameObject* objeto);
+    ~SettingsColliderEsfera();
 
-	void setEditor(EditorController* editor);
-	void showDataComponent() override;
-	Component* getComponent() override { return myCollider; }
+    void setEditor(EditorController* editor);
+    void showDataComponent() override;
+    void alFijarObjetivo() override {
+        if (auto* propio = dynamic_cast<EsfereCollider*>(objetivo_)) myCollider = propio;
+    }
+    Component* getComponent() override { return myCollider; }
 };
 #endif

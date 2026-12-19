@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,6 +24,9 @@
 #include <string>
 
 #include "../FunshiEngineC/src/GUI/MenusGUI/MenuModel.h"
+#include "../FunshiEngineC/src/Localizacion/Localizacion.h"
+
+using Localizacion::Texto;
 
 namespace {
 int total = 0;
@@ -44,34 +47,36 @@ int main() {
     // 1. Idiomas disponibles y valor por defecto.
     {
         MenuModel m;
-        CHECK(m.getIdioma() == "Espanol", "idioma por defecto = Espanol");
-        CHECK(m.getIdiomas().size() == 2, "dos idiomas disponibles");
+        CHECK(m.getIdioma() == "es", "idioma por defecto = es");
+        CHECK(m.getIdiomas().size() == 6, "seis idiomas disponibles");
     }
 
     // 2. Traduccion es/en con efecto en vivo al cambiar el idioma.
     {
         MenuModel m;
-        CHECK(m.traducir("iniciar_estudio") == "Iniciar Estudio",
+        CHECK(std::string(m.traducir(Texto::IniciarEstudio)) == "Iniciar estudio",
               "traduce al espanol en estado inicial");
-        CHECK(m.traducir("volver") == "Volver", "clave volver es");
+        CHECK(std::string(m.traducir(Texto::Volver)) == "Volver", "clave volver es");
 
         m.setIdioma("English");
-        CHECK(m.traducir("iniciar_estudio") == "Start Studio",
+        CHECK(std::string(m.traducir(Texto::IniciarEstudio)) == "Start studio",
               "al cambiar de idioma la etiqueta se traduce");
-        CHECK(m.traducir("config_proyecto") == "Config Project",
+        CHECK(std::string(m.traducir(Texto::ConfigProyecto)) == "Configure project",
               "traduce config_proyecto");
-        CHECK(m.traducir("volver") == "Back", "traduce volver");
+        CHECK(std::string(m.traducir(Texto::Volver)) == "Back", "traduce volver");
 
         m.setIdioma("Espanol");
-        CHECK(m.traducir("iniciar_estudio") == "Iniciar Estudio",
+        CHECK(std::string(m.traducir(Texto::IniciarEstudio)) == "Iniciar estudio",
               "vuelve al espanol al cambiar de nuevo");
     }
 
-    // 3. Claves inexistentes se devuelven tal cual (nunca rompe).
+    // 3. Un texto fuera de rango no rompe: devuelve cadena vacia (no nullptr).
     {
         MenuModel m;
-        CHECK(m.traducir("clave_inexistente") == "clave_inexistente",
-              "clave desconocida se devuelve intacta");
+        const char* fuera = m.traducir(
+            static_cast<Texto>(Localizacion::kCantidadTextos + 5));
+        CHECK(fuera != nullptr && std::string(fuera).empty(),
+              "texto fuera de rango devuelve vacio, nunca nullptr");
     }
 
     // 4. Observer: cada mutacion notifica el campo correcto.
@@ -124,7 +129,7 @@ int main() {
         m.setOnCampoCambio([&](MenuModel::Campo c) { notificado = c; });
         m.restablecerConfiguracion();
 
-        CHECK(m.getIdioma() == "Espanol", "reset restaura el idioma");
+        CHECK(m.getIdioma() == "es", "reset restaura el idioma");
         CHECK(m.getSensibilidadCamara() == 0.15f, "reset restaura la sensibilidad");
         CHECK(m.getSensibilidadMovimientoCamara() == 1.0f,
               "reset restaura la sensibilidad de movimiento");
@@ -134,6 +139,26 @@ int main() {
               "reset conserva el nombre del proyecto");
         CHECK(notificado == MenuModel::Campo::Reiniciar,
               "reset notifica Reiniciar para reaplicar el resto del motor");
+    }
+
+    // 5a. Escala de la interfaz: 0 es automatica; fuera de [0.5, 4] se ignora;
+    //     el reset la devuelve a automatica.
+    {
+        MenuModel m;
+        int avisos = 0;
+        m.setOnCampoCambio([&](MenuModel::Campo c) {
+            if (c == MenuModel::Campo::EscalaInterfaz) ++avisos;
+        });
+        CHECK(m.getEscalaInterfaz() == 0.0f, "la escala arranca en automatica");
+        m.setEscalaInterfaz(1.5f);
+        CHECK(m.getEscalaInterfaz() == 1.5f && avisos == 1, "acepta 1.5 y notifica");
+        m.setEscalaInterfaz(0.3f);
+        CHECK(m.getEscalaInterfaz() == 1.5f && avisos == 1, "rechaza 0.3");
+        m.setEscalaInterfaz(0.0f);
+        CHECK(m.getEscalaInterfaz() == 0.0f && avisos == 2, "acepta volver a automatica");
+        m.setEscalaInterfaz(2.0f);
+        m.restablecerConfiguracion();
+        CHECK(m.getEscalaInterfaz() == 0.0f, "reset vuelve la escala a automatica");
     }
 
     // 5b. Reaplicar el mismo perfil de apariencia no notifica: el arranque
@@ -173,7 +198,7 @@ int main() {
               "sensibilidad de movimiento cero se ignora");
     }
 
-    // 7. Listado de proyectos disponibles (carpetas de MotorGrafico): se guarda
+    // 7. Listado de proyectos disponibles (carpetas de FunshiEngine-DATA): se guarda
     //    tal cual lo rellena la fachada y se devuelve en el mismo orden.
     {
         MenuModel m;
@@ -192,12 +217,12 @@ int main() {
     // 8. Etiquetas del selector de proyectos traducidas.
     {
         MenuModel m;
-        CHECK(m.traducir("proyectos") == "Proyectos", "clave proyectos es");
-        CHECK(m.traducir("sin_proyectos").find("Config Proyect") != std::string::npos,
-              "aviso de lista vacia menciona Config Proyect");
+        CHECK(std::string(m.traducir(Texto::Proyectos)) == "Proyectos", "clave proyectos es");
+        CHECK(std::string(m.traducir(Texto::SinProyectos)).find("Configurar proyecto") != std::string::npos,
+              "aviso de lista vacia menciona Configurar proyecto");
         m.setIdioma("English");
-        CHECK(m.traducir("proyectos") == "Projects", "clave proyectos en");
-        CHECK(m.traducir("editar_nombre") == "Edit name", "clave editar_nombre en");
+        CHECK(std::string(m.traducir(Texto::Proyectos)) == "Projects", "clave proyectos en");
+        CHECK(std::string(m.traducir(Texto::EditarNombre)) == "Edit name", "clave editar_nombre en");
     }
 
     // 9. Edicion de nombre por click derecho (vacia = confirmar normal).
@@ -272,32 +297,32 @@ int main() {
     // 13. Claves nuevas del diseno por secciones (es/en).
     {
         MenuModel m;
-        CHECK(m.traducir("crear_proyecto") == "Crear proyecto",
+        CHECK(std::string(m.traducir(Texto::CrearProyecto)) == "Crear proyecto",
               "clave crear_proyecto es");
-        CHECK(m.traducir("importar_proyecto") == "Importar proyecto",
+        CHECK(std::string(m.traducir(Texto::ImportarProyecto)) == "Importar proyecto",
               "clave importar_proyecto es");
-        CHECK(m.traducir("proyecto_actual") == "Proyecto actual",
+        CHECK(std::string(m.traducir(Texto::ProyectoActual)) == "Proyecto actual",
               "clave proyecto_actual es");
-        CHECK(m.traducir("dimension") == "Tipo de proyecto",
+        CHECK(std::string(m.traducir(Texto::Dimension)) == "Tipo de proyecto",
               "clave dimension es");
-        CHECK(m.traducir("dimension_2d") == "2D - Plano",
+        CHECK(std::string(m.traducir(Texto::Dimension2D)) == "2D - Plano",
               "clave dimension_2d es");
-        CHECK(m.traducir("dimension_3d") == "3D - Profundidad",
+        CHECK(std::string(m.traducir(Texto::Dimension3D)) == "3D - Profundidad",
               "clave dimension_3d es");
-        CHECK(m.traducir("crear") == "Crear", "clave crear es");
-        CHECK(m.traducir("cancelar") == "Cancelar", "clave cancelar es");
+        CHECK(std::string(m.traducir(Texto::Crear)) == "Crear", "clave crear es");
+        CHECK(std::string(m.traducir(Texto::Cancelar)) == "Cancelar", "clave cancelar es");
         m.setIdioma("English");
-        CHECK(m.traducir("crear_proyecto") == "Create project",
+        CHECK(std::string(m.traducir(Texto::CrearProyecto)) == "Create project",
               "clave crear_proyecto en");
-        CHECK(m.traducir("importar_proyecto") == "Import project",
+        CHECK(std::string(m.traducir(Texto::ImportarProyecto)) == "Import project",
               "clave importar_proyecto en");
-        CHECK(m.traducir("proyecto_actual") == "Current project",
+        CHECK(std::string(m.traducir(Texto::ProyectoActual)) == "Current project",
               "clave proyecto_actual en");
-        CHECK(m.traducir("dimension_2d") == "2D - Flat", "clave dimension_2d en");
-        CHECK(m.traducir("dimension_3d") == "3D - Depth", "clave dimension_3d en");
-        CHECK(m.traducir("crear") == "Create", "clave crear en");
-        CHECK(m.traducir("cancelar") == "Cancel", "clave cancelar en");
-        CHECK(m.traducir("aviso_no_revertir").find("cannot") != std::string::npos,
+        CHECK(std::string(m.traducir(Texto::Dimension2D)) == "2D - Flat", "clave dimension_2d en");
+        CHECK(std::string(m.traducir(Texto::Dimension3D)) == "3D - Depth", "clave dimension_3d en");
+        CHECK(std::string(m.traducir(Texto::Crear)) == "Create", "clave crear en");
+        CHECK(std::string(m.traducir(Texto::Cancelar)) == "Cancel", "clave cancelar en");
+        CHECK(std::string(m.traducir(Texto::AvisoNoRevertir)).find("cannot") != std::string::npos,
               "aviso_no_revertir en menciona que no se puede");
     }
 
@@ -315,6 +340,94 @@ int main() {
         CHECK(m.existeProyecto("miproyecto"),
               "en Windows no distingue mayusculas");
 #endif
+    }
+
+    // Localizacion: el idioma se guarda por codigo, los nombres viejos se
+    // migran y el texto sale de la posicion numeroIdioma * N + texto.
+    {
+        CHECK(Localizacion::normalizarIdioma("English") == "en",
+              "el nombre viejo English se normaliza a en");
+        CHECK(Localizacion::normalizarIdioma("Espanol") == "es",
+              "el nombre viejo Espanol se normaliza a es");
+        CHECK(Localizacion::normalizarIdioma("EN") == "en",
+              "el codigo se reconoce sin importar mayusculas");
+        CHECK(Localizacion::normalizarIdioma("klingon") == "es",
+              "un idioma desconocido cae al idioma base");
+        CHECK(Localizacion::nombreIdioma("en") == "English",
+              "el combo muestra el nombre del idioma, no el codigo");
+
+        // Idiomas numerados en orden: 0 = es, 1 = en, 2 = pt, 3 = ru, 4 = de, 5 = ja.
+        CHECK(Localizacion::cantidadIdiomas() == 6, "seis bloques de idioma");
+        CHECK(Localizacion::numeroIdioma("es") == 0, "espanol es el idioma 0");
+        CHECK(Localizacion::numeroIdioma("en") == 1, "ingles es el idioma 1");
+        CHECK(Localizacion::idioma(1).numero == 1 &&
+                  std::string(Localizacion::idioma(1).codigo) == "en",
+              "idioma(1) es el bloque del ingles");
+
+        MenuModel m;
+        m.setIdioma("English");
+        CHECK(m.getIdioma() == "en", "setIdioma guarda el codigo");
+        CHECK(std::string(m.traducir(Texto::Salir)) == "Exit", "salir en ingles");
+        m.setIdioma("es");
+        CHECK(std::string(m.traducir(Texto::Salir)) == "Salir",
+              "salir en espanol ya no dice Exit");
+        CHECK(std::string(Localizacion::texto("fr", Texto::Volver)) == "Volver",
+              "un idioma sin bloque usa el texto del idioma 0");
+        CHECK(std::string(Localizacion::texto(99, Texto::Volver)) == "Volver",
+              "un numero de idioma fuera de rango usa el idioma 0");
+
+        // Cada idioma tiene texto para cada posicion (propio o de respaldo).
+        bool completos = true;
+        for (std::size_t n = 0; n < Localizacion::cantidadIdiomas(); ++n) {
+            for (std::size_t i = 0; i < Localizacion::kCantidadTextos; ++i) {
+                const char* t = Localizacion::texto(n, static_cast<Texto>(i));
+                if (t == nullptr || t[0] == '\0') completos = false;
+            }
+        }
+        CHECK(completos, "ningun texto queda vacio en ningun idioma");
+        CHECK(std::string(Localizacion::nombre(Texto::ConfigProyecto)) == "ConfigProyecto",
+              "el nombre del texto sirve como ID estable");
+    }
+
+    // Idioma vigente del editor: tr() y etiquetas ImGui con ID fijo.
+    {
+        Localizacion::fijarIdiomaActual("English");
+        CHECK(Localizacion::idiomaActual() == 1, "el idioma vigente se fija por nombre o codigo");
+        CHECK(std::string(Localizacion::tr(Texto::Archivo)) == "File",
+              "tr() usa el idioma vigente");
+        CHECK(Localizacion::etiqueta(Texto::Aceptar) == "Accept###Aceptar",
+              "la etiqueta lleva el nombre del texto como ID fijo");
+        CHECK(Localizacion::etiqueta(Texto::Aceptar, "##fila3") == "Accept###Aceptar##fila3",
+              "el sufijo ## original distingue widgets con el mismo texto");
+        CHECK(Localizacion::etiqueta(Texto::DialogoRenombrar, "###DialogoRenombrar") ==
+                  "Rename object###DialogoRenombrar",
+              "un sufijo ### se usa tal cual como ID");
+        Localizacion::fijarIdiomaActual("es");
+        CHECK(Localizacion::etiqueta(Texto::Aceptar) == "Aceptar###Aceptar",
+              "cambiar de idioma cambia el texto y no el ID");
+    }
+
+    // Importar proyecto: la vista pide, main ejecuta y deja el resultado.
+    {
+        MenuModel m;
+        CHECK(m.getImportacion().carpeta.empty(), "sin pedido de importacion al empezar");
+        MenuModel::ResultadoImportar viejo;
+        viejo.hay = true;
+        m.setResultadoImportacion(viejo);
+        m.pedirImportacion("/tmp/Juego", "Juego 2");
+        CHECK(m.getImportacion().carpeta == "/tmp/Juego" && m.getImportacion().nombre == "Juego 2",
+              "el pedido guarda carpeta y nombre");
+        CHECK(!m.getResultadoImportacion().hay,
+              "un pedido nuevo borra el mensaje de la importacion anterior");
+        m.limpiarImportacion();
+        CHECK(m.getImportacion().carpeta.empty(), "main consume el pedido una sola vez");
+        MenuModel::ResultadoImportar ok;
+        ok.hay = true;
+        ok.exito = true;
+        ok.nombre = "Juego 2";
+        m.setResultadoImportacion(ok);
+        CHECK(m.getResultadoImportacion().exito && m.getResultadoImportacion().nombre == "Juego 2",
+              "el resultado queda para mostrarlo en la seccion");
     }
 
     std::cout << "Pruebas: " << total << ", fallos: " << fallos << std::endl;

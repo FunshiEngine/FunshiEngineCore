@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,10 +22,10 @@
 
 class EsfereCollider : public Collider {
 public:
-	EsfereCollider(float radio, Transform* transformOfDadObject,
-	               GameObject* owner = nullptr);
+    EsfereCollider(float radio, Transform* transformOfDadObject,
+                   GameObject* owner = nullptr);
 
-	std::unique_ptr<btCollisionShape> createCollisionShape() override;
-	void dibujarCollider() override;
+    std::unique_ptr<btCollisionShape> createCollisionShape() override;
+    void dibujarCollider(const float color[4]) override;
 };
 #endif

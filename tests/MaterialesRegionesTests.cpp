@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,7 +28,7 @@
 //   - el resolvedor devuelve el material de la region, el material unico del
 //     objeto o nada, segun lo que tenga el objeto.
 //
-// Patron de autoria (ver AGENTS.md): CHECK definido en este archivo, sin
+// Patron de autoria (ver Skills): CHECK definido en este archivo, sin
 // dependencias de GUI, y salida final "OK/FALLOS: N comprobaciones".
 
 #include <fstream>
@@ -36,10 +36,10 @@
 #include <string>
 #include <vector>
 
-#include "../FunshiEngineC/src/Objetos/Componentes/IMaterial.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/Material.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/Materiales.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/ResolvedorMateriales.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/IMaterial.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/Material.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/Materiales.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/ResolvedorMateriales.h"
 #include "../FunshiEngineC/src/Objetos/GameObject.h"
 #include "../FunshiEngineC/src/Objetos/GameObjectFactory.h"
 #include "../tests/TempPruebas.h"

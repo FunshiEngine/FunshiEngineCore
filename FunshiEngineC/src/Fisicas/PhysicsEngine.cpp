@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -56,7 +56,7 @@ void PhysicsEngine::gravedad(float& x, float& y, float& z) const {
         return;
     }
     x = 0.0f;
-    y = -1.0f;
+    y = kGravedadPorDefectoY;
     z = 0.0f;
 }
 

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,31 +18,27 @@
 */
 #ifndef TILEMAPCOLLIDER_H
 #define TILEMAPCOLLIDER_H
+#include <cstdint>
 #include "Collider.h"
-
-#include <vector>
 
 class GameObject;
 
-// Collider de un Tilemap: arma una shape compuesta con una caja por tramo
-// horizontal de tiles solidos de las capas con colision. La forma se deriva del
-// Tilemap del propio objeto (owner), no de campos propios; al editar los tiles
-// hay que invalidar la shape para reconstruirla (la GUI lo hace al recargar la
-// colision).
-//
-// `btCompoundShape` no es duenio de sus hijos: las cajas de cada tramo se
-// guardan aqui para liberarlas al reconstruir la shape y al destruir el
-// collider (si no, cada invalidacion filtra una caja por tramo).
+// Collider de un Tilemap: arma una shape compuesta con cajas (tramos fusionados
+// para tiles completos y cajas a medida para rectangulos) y cascos convexos
+// extruidos para poligonos, derivados dinamicamente del Tilemap del dueno.
+// sincronizar() detecta cualquier cambio de revision del Tilemap (pintado,
+// capas, formas por tile) e invalida la shape automaticamente.
 class TilemapCollider : public Collider {
 public:
     TilemapCollider(float radio, Transform* transformOfDadObject,
                     GameObject* owner = nullptr);
-    ~TilemapCollider() override;
 
     std::unique_ptr<btCollisionShape> createCollisionShape() override;
-    void dibujarCollider() override;
+    void dibujarCollider(const float color[4]) override;
+    // Devuelve true si la revision del Tilemap cambio y se invalido la shape.
+    bool sincronizar();
 
 private:
-    std::vector<btCollisionShape*> cajas_;
+    std::uint64_t ultimaRevision_ = 0;
 };
 #endif

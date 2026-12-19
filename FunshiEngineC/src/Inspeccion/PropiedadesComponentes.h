@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -47,7 +47,23 @@ struct DefPropiedad {
     // Interpreta el texto y lo escribe. Devuelve false con el motivo si el
     // motor no acepta el valor.
     std::function<bool(void*, const std::string&, std::string&)> escribir;
+    // Rango admitido (solo Entero y Flotante): validar y escribir rechazan lo
+    // que queda afuera. Lo fijan conMinimo/conRango.
+    bool tieneMinimo = false;
+    bool tieneMaximo = false;
+    float minimo = 0.0f;
+    float maximo = 0.0f;
+    // Valor de un componente recien creado, en el mismo formato de texto que
+    // `leer`. Vacio si no se declaro.
+    std::string porDefecto;
 };
+
+// Agregan rango o valor por defecto a una propiedad ya construida. El rango
+// envuelve validar y escribir: un valor fuera de rango (o no finito) se
+// rechaza con el motivo antes de tocar el componente.
+DefPropiedad conMinimo(DefPropiedad propiedad, float minimo);
+DefPropiedad conRango(DefPropiedad propiedad, float minimo, float maximo);
+DefPropiedad conDefecto(DefPropiedad propiedad, std::string texto);
 
 // Catalogo de las variables de cada tipo de componente. El motor no tenia
 // ninguna lista de este tipo: el inspector de la GUI edita cada componente con
@@ -74,6 +90,11 @@ private:
 
     void registrar(const std::string& tipo,
                    std::vector<DefPropiedad> propiedades);
+    // Registro por familia de componentes (una unidad por familia).
+    void registrarEscena();
+    void registrarFisica();
+    void registrarRender();
+    void registrarInterfaz();
 
     std::vector<std::string> orden_;
     std::unordered_map<std::string, std::vector<DefPropiedad>> mapa_;

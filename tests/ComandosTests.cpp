@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,62 +16,15 @@
 
     SPDX-License-Identifier: Apache-2.0
 */
-// Pruebas headless del sistema undo/redo basado en el patron Command.
-// Cubren: CrearObjetoComando, BorrarObjetoComando, ReparentarComando,
-// TransformComando, AgregarComponenteComando, QuitarComponenteComando,
-// LimpiarEscenaComando, DuplicarObjetoComando y la cadena de redo multiple
-// del GestorComandos.
-//
-// Cada test crea una SceneRegistry + EditorController frescos, ejecuta un
-// comando via GestorComandos, verifica el estado, deshace y verifica, luego
-// rehace y verifica. No se requiere pila grafica ni AudioManager (la fisica
-// Bullet si se usa en los casos con cuerpo, que es headless).
-//
-// Los comandos mutan por la puerta del editor (EditorController): desregistran
-// y re-registran los cuerpos en fisica y limpian la seleccion, asi que el
-// undo nunca deja cuerpos fantasma en el mundo.
+#include "ComandosTestsDetalle.h"
 
-#include <cstdio>
-#include <iostream>
-#include <memory>
-#include <string>
+namespace ComandosTestsDetalle {
 
-#include <btBulletDynamicsCommon.h>
-
-#include "Scenes/SceneRegistry.h"
-#include "Scenes/EditorController.h"
-#include "Comandos/CrearObjetoComando.h"
-#include "Comandos/BorrarObjetoComando.h"
-#include "Comandos/ReparentarComando.h"
-#include "Comandos/TransformComando.h"
-#include "Comandos/AgregarComponenteComando.h"
-#include "Comandos/QuitarComponenteComando.h"
-#include "Comandos/LimpiarEscenaComando.h"
-#include "Comandos/DuplicarObjetoComando.h"
-#include "Comandos/GestorComandos.h"
-#include "Fisicas/PhysicsEngine.h"
-
-#include "Objetos/Modelos3D.h"
-#include "Objetos/SimpleObject.h"
-#include "Objetos/GameObject.h"
-#include "Objetos/Componentes/Transform.h"
-#include "Objetos/Componentes/Color.h"
-#include "Objetos/Componentes/Colliders/EsfereCollider.h"
-#include "Objetos/Componentes/RigidBody/RigidBody.h"
-
-namespace {
 int total = 0;
 int fallos = 0;
 
-#define CHECK(cond, msg)                                                      \
-    do {                                                                      \
-        ++total;                                                              \
-        if (!(cond)) {                                                        \
-            ++fallos;                                                         \
-            std::cout << "FALLO: " << msg << " (linea " << __LINE__ << ")"    \
-                      << std::endl;                                           \
-        }                                                                     \
-    } while (0)
+}  // namespace ComandosTestsDetalle
+using namespace ComandosTestsDetalle;
 
 // Cuenta los objetos no-raiz en la vista plana de la escena.
 int contarObjetos(SceneRegistry* scene) {
@@ -89,7 +42,7 @@ int contarObjetos(SceneRegistry* scene) {
 }
 
 // Crea un SimpleObject en la escena y devuelve su puntero.
-GameObject* crearSimpleObject(SceneRegistry* scene, const char* name = "Obj") {
+GameObject* crearSimpleObject(SceneRegistry* scene, const char* name) {
     auto obj = std::make_unique<SimpleObject>();
     std::snprintf(obj->inputName, sizeof(obj->inputName), "%s", name);
     return scene->createObject(std::move(obj));
@@ -101,9 +54,12 @@ void probarCrearObjeto() {
     EditorController editor(&scene);
     GestorComandos* cmds = editor.getGestorComandos();
 
-    auto modelo = std::make_unique<Modelos3D>();
-    cmds->ejecutar(std::make_unique<CrearObjetoComando>(
-        &editor, &scene, std::move(modelo)));
+    auto modelo = std::make_unique<GameObject>();
+    auto comando = std::make_unique<CrearObjetoComando>(
+        &editor, &scene, std::move(modelo));
+    CrearObjetoComando* creado = comando.get();
+    cmds->ejecutar(std::move(comando));
+    CHECK(creado->idCreado() == 1, "Crear: el comando informa del id creado");
 
     GameObject* obj = scene.getObjectByID(1);
     CHECK(obj != nullptr, "Crear: objeto creado existe (id=1)");
@@ -351,7 +307,7 @@ void probarRedoCadena() {
 
     // Ejecutar 3 comandos de crear objeto
     for (int i = 0; i < 3; ++i) {
-        auto modelo = std::make_unique<Modelos3D>();
+        auto modelo = std::make_unique<GameObject>();
         cmds->ejecutar(std::make_unique<CrearObjetoComando>(
             &editor, &scene, std::move(modelo)));
     }
@@ -378,7 +334,7 @@ void probarRedoCadena() {
 
 // Arma un objeto con collider + cuerpo registrado en fisica real (headless).
 GameObject* crearConCuerpo(SceneRegistry* scene, EditorController* editor,
-                           const char* nombre, float masa = 1.0f) {
+                           const char* nombre, float masa) {
     auto obj = std::make_unique<SimpleObject>();
     std::snprintf(obj->inputName, sizeof(obj->inputName), "%s", nombre);
     GameObject* crudo = obj.get();
@@ -427,118 +383,76 @@ void probarBorrarConFisica() {
           "BorrarFisica: el cuerpo sale del mundo tras redo");
 }
 
-// --- Caso 10: duplicar con undo/redo ---
-void probarDuplicar() {
+// --- Vaciar la escena deja la camara del juego y deshace en orden ---
+void probarLimpiarEscenaConservaCamara() {
     SceneRegistry scene;
-    PhysicsEngine fisica;
-    EditorController editor(&scene, &fisica);
-    GestorComandos* cmds = editor.getGestorComandos();
+    EditorController editor(&scene);
 
-    GameObject* obj = crearConCuerpo(&scene, &editor, "Original");
-    const int idOriginal = obj->getId();
+    GameObject* a = crearSimpleObject(&scene, "A");
+    GameObject* camara = crearSimpleObject(&scene, "Camara");
+    camara->addComponent(std::make_unique<CameraComponent>());
+    GameObject* b = crearSimpleObject(&scene, "B");
+    auto hijo = std::make_unique<SimpleObject>();
+    std::snprintf(hijo->inputName, sizeof(hijo->inputName), "%s", "HijoDeB");
+    GameObject* hijoB = scene.createObject(std::move(hijo), b);
+    const int idA = a->getId();
+    const int idCamara = camara->getId();
+    const int idB = b->getId();
+    const int idHijo = hijoB ? hijoB->getId() : -1;
+    CHECK(hijoB != nullptr, "Vaciar: hijo creado bajo B");
 
-    cmds->ejecutar(std::make_unique<DuplicarObjetoComando>(&editor, obj,
-                                                           nullptr, &scene));
-    CHECK(contarObjetos(&scene) == 2, "Duplicar: 2 objetos tras duplicar");
-    GameObject* clon = nullptr;
-    {
-        scene.refreshGameObjectView();
-        for (auto* nodo = scene.getGameObjects()->first(); nodo;
-             nodo = (nodo != scene.getGameObjects()->last())
-                        ? scene.getGameObjects()->next(nodo)
-                        : nullptr) {
-            GameObject* candidato = nodo->getElement();
-            if (candidato && candidato != obj) clon = candidato;
-        }
+    editor.getGestorComandos()->ejecutar(
+        std::make_unique<LimpiarEscenaComando>(&editor, &scene));
+    CHECK(scene.getObjectByID(idCamara) != nullptr, "Vaciar: la camara se queda");
+    CHECK(scene.getObjectByID(idA) == nullptr, "Vaciar: A se quita");
+    CHECK(scene.getObjectByID(idB) == nullptr, "Vaciar: B se quita");
+    CHECK(scene.getObjectByID(idHijo) == nullptr, "Vaciar: el hijo de B se quita");
+    CHECK(contarObjetos(&scene) == 1, "Vaciar: solo queda la camara");
+
+    editor.deshacer();
+    GameObject* bVuelta = scene.getObjectByID(idB);
+    GameObject* hijoVuelta = scene.getObjectByID(idHijo);
+    CHECK(scene.getObjectByID(idA) != nullptr, "Vaciar: A vuelve al deshacer");
+    CHECK(bVuelta && hijoVuelta && hijoVuelta->getParentEntity() == bVuelta,
+          "Vaciar: el hijo vuelve bajo B");
+    CHECK(contarObjetos(&scene) == 4, "Vaciar: 4 objetos tras deshacer");
+
+    // La jerarquia vuelve en el mismo orden: A, la camara y B.
+    std::vector<int> orden;
+    scene.refreshGameObjectView();
+    ListaDE<GameObject*>* objetos = scene.getGameObjects();
+    for (auto* pos = objetos && !objetos->isEmpty() ? objetos->first() : nullptr;
+         pos && pos->getElement();
+         pos = (pos != objetos->last()) ? objetos->next(pos) : nullptr) {
+        GameObject* objeto = pos->getElement();
+        if (objeto->getParentEntity() == scene.getRoot())
+            orden.push_back(objeto->getId());
     }
-    CHECK(clon != nullptr, "Duplicar: el clon esta en la escena");
-    if (!clon) return;
-    CHECK(clon->getId() != idOriginal, "Duplicar: el clon tiene id propio");
-    CHECK(std::string(clon->inputName) != "Original",
-          "Duplicar: el nombre del clon se uniciza");
-    RigidBody* cuerpoClon = clon->getComponent<RigidBody>();
-    CHECK(cuerpoClon && cuerpoClon->getRigidBody()->isInWorld(),
-          "Duplicar: el cuerpo clonado entra al mundo");
-    const int idClon = clon->getId();
-
-    editor.deshacer();
-    CHECK(scene.getObjectByID(idClon) == nullptr,
-          "Duplicar: el clon sale tras undo");
-    CHECK(scene.getObjectByID(idOriginal) != nullptr,
-          "Duplicar: el original sigue tras undo");
-    CHECK(contarObjetos(&scene) == 1, "Duplicar: 1 objeto tras undo");
-
-    editor.rehacer();
-    CHECK(contarObjetos(&scene) == 2, "Duplicar: 2 objetos tras redo");
+    CHECK((orden == std::vector<int>{idA, idCamara, idB}),
+          "Vaciar: al deshacer la camara vuelve a su lugar");
 }
 
-// --- Caso 11: agregar/quitar componente con fisica ---
-void probarComponentesConFisica() {
+// --- Ajustar propiedades de la escena: deshacer y rehacer ---
+void probarAjustarPropiedadesEscena() {
     SceneRegistry scene;
-    PhysicsEngine fisica;
-    EditorController editor(&scene, &fisica);
-    GestorComandos* cmds = editor.getGestorComandos();
+    EditorController editor(&scene);
+    PropiedadesEscena* props = PropiedadesEscenaRaiz::de(&scene);
+    CHECK(props != nullptr, "Propiedades: la raiz nace con sus propiedades");
+    if (!props) return;
 
-    GameObject* obj = crearSimpleObject(&scene, "CompFisico");
-    const int id = obj->getId();
-    Transform* transform = obj->getComponent<Transform>();
-    cmds->ejecutar(std::make_unique<AgregarComponenteComando>(
-        &editor, obj,
-        std::make_unique<EsfereCollider>(1.0f, transform, obj), &scene));
-    CHECK(obj->getComponent<Collider>() != nullptr,
-          "CompFisica: collider agregado via comando");
-
-    cmds->ejecutar(std::make_unique<AgregarComponenteComando>(
-        &editor, obj, std::make_unique<RigidBody>(
-                          obj->getComponent<Collider>(), 2.0f),
-        &scene));
-    RigidBody* body = obj->getComponent<RigidBody>();
-    CHECK(body != nullptr, "CompFisica: cuerpo agregado via comando");
-    if (!body) return;
-    CHECK(body->getRigidBody()->isInWorld(),
-          "CompFisica: agregar registra el cuerpo en el mundo");
+    const funshi::escena::PropiedadesEscena antes = props->datos();
+    props->fijarNieblaActiva(true);
+    props->fijarGravedad(0.f, -3.f, 0.f);
+    const funshi::escena::PropiedadesEscena despues = props->datos();
+    editor.getGestorComandos()->ejecutar(
+        std::make_unique<AjustarPropiedadesEscenaComando>(&editor, antes, despues));
+    CHECK(props->nieblaActiva() && props->gravedad()[1] == -3.f,
+          "Propiedades: el cambio queda aplicado");
 
     editor.deshacer();
-    CHECK(obj->getComponent<RigidBody>() == nullptr,
-          "CompFisica: undo quita el cuerpo del objeto");
-    CHECK(!body->getRigidBody()->isInWorld(),
-          "CompFisica: undo saca el cuerpo del mundo");
-
+    CHECK(!props->nieblaActiva() && props->gravedad()[1] == -9.81f,
+          "Propiedades: deshacer vuelve a los valores de antes");
     editor.rehacer();
-    RigidBody* cuerpoRehecho = obj->getComponent<RigidBody>();
-    CHECK(cuerpoRehecho && cuerpoRehecho->getRigidBody()->isInWorld(),
-          "CompFisica: redo registra el cuerpo de nuevo");
-
-    cmds->ejecutar(std::make_unique<QuitarComponenteComando>(
-        &editor, obj, "RigidBody", &scene));
-    CHECK(obj->getComponent<RigidBody>() == nullptr,
-          "CompFisica: quitar saca el cuerpo del objeto");
-    CHECK(!body->getRigidBody()->isInWorld(),
-          "CompFisica: quitar saca el cuerpo del mundo");
-
-    editor.deshacer();
-    RigidBody* cuerpoDevuelto = obj->getComponent<RigidBody>();
-    CHECK(cuerpoDevuelto && cuerpoDevuelto->getRigidBody()->isInWorld(),
-          "CompFisica: undo de quitar devuelve el cuerpo al mundo");
-    (void)id;
-}
-
-} // namespace
-
-int main() {
-    std::cout << "== COMANDOS TESTS ==" << std::endl;
-    probarCrearObjeto();
-    probarBorrarObjeto();
-    probarReparentar();
-    probarTransform();
-    probarAgregarComponente();
-    probarQuitarComponente();
-    probarLimpiarEscena();
-    probarRedoCadena();
-    probarBorrarConFisica();
-    probarDuplicar();
-    probarComponentesConFisica();
-    std::cout << "Pruebas: " << total << ", fallos: " << fallos << std::endl;
-    if (fallos == 0) std::cout << "COMANDOS TESTS OK" << std::endl;
-    return fallos == 0 ? 0 : 1;
+    CHECK(props->nieblaActiva() && props->gravedad()[1] == -3.f,
+          "Propiedades: rehacer los vuelve a aplicar");
 }

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -47,7 +47,7 @@
 
 #include "TempPruebas.h"
 #include "../FunshiEngineC/src/FileManager/FileManager.h"
-#include "../FunshiEngineC/src/FileManager/PortapapelesParsers.h"
+#include "../FunshiEngineC/src/FileManager/Portapapeles/PortapapelesParsers.h"
 #include "../FunshiEngineC/src/GUI/FileManagerGUI/ImportarArchivos.h"
 
 namespace fs = std::filesystem;

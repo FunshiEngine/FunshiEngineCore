@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,23 +17,29 @@
     SPDX-License-Identifier: Apache-2.0
 */
 #include "PrefabLibrary.h"
+#include "ObjetoEscena.h"
 
 #include <filesystem>
 #include <iostream>
 
 #include "Prefab.h"
-#include "Configuracion/RaizAssets.h"
+#include "Configuracion/EditorConfig.h"
 #include "Herramientas/PathUtils.h"
 
 namespace fs = std::filesystem;
 
 std::string PrefabLibrary::directorioPrefabs() const {
-    fs::path base = RaizAssets::ruta();
+    fs::path base = EditorConfig::raizAssetsFijada();
     return (base / "Prefabs").string();
 }
 
-void PrefabLibrary::recargar() {
+void PrefabLibrary::limpiar() {
     cache_.clear();
+    cachePorRuta_.clear();
+}
+
+void PrefabLibrary::recargar() {
+    limpiar();
     fs::path dir = directorioPrefabs();
     // Escaneo de solo lectura: si la carpeta no existe no hay nada que
     // listar, pero tampoco se crea. Refrescar no debe tirar carpetas (y con
@@ -50,7 +56,10 @@ void PrefabLibrary::recargar() {
 
 Prefab* PrefabLibrary::crearPrefab(
     const std::string& nombre, GameObject* raiz, EditorController* editor) {
-    
+    // La raiz de la escena no es un objeto: sus hijos son la escena entera
+    // y sus propiedades no tienen sentido fuera de ella.
+    if (!raiz || dynamic_cast<ObjetoEscena*>(raiz)) return nullptr;
+
     std::string nombreFinal = nombre;
     int sufijo = 1;
     while (cache_.count(nombreFinal) || fs::exists(fs::path(directorioPrefabs()) / (nombreFinal + ".prefab"))) {
@@ -82,6 +91,22 @@ Prefab* PrefabLibrary::obtener(const std::string& nombre) {
         return cache_[nombre].get();
     }
     return nullptr;
+}
+
+Prefab* PrefabLibrary::obtenerPorRuta(const std::string& ruta) {
+    std::error_code ec;
+    const fs::path canonica = fs::weakly_canonical(fs::path(ruta), ec);
+    const std::string clave = ec ? ruta : canonica.string();
+    auto it = cachePorRuta_.find(clave);
+    if (it != cachePorRuta_.end() && it->second->existeArchivo()) return it->second.get();
+    if (!fs::exists(clave) || !Prefab::validarArchivo(clave)) {
+        std::cerr << "[PrefabLibrary] Archivo prefab invalido o inexistente: " << clave << std::endl;
+        return nullptr;
+    }
+    // Se relee siempre que el cache no lo tenga: un prefab regenerado con el
+    // mismo nombre conserva la ruta, asi que el objeto cacheado sigue valido.
+    cachePorRuta_[clave] = Prefab::desdeArchivo(clave);
+    return cachePorRuta_[clave].get();
 }
 
 std::vector<std::string> PrefabLibrary::listarNombres() const {

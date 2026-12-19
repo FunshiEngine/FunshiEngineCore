@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,6 +26,7 @@
 #include "Exportador/GameExporter.h"
 #include "Exportador/EstadoExportacion.h"
 #include "Configuracion/EditorConfig.h"
+#include "Toolchains/CatalogoToolchains.h"
 #include "../../Hilos/MotorHilos.h"
 
 // Dialogo modal de exportacion de un juego.
@@ -46,7 +47,8 @@ public:
 
     void render();
 
-    void setProyectoActual(const std::string& proyecto) { proyectoActual_ = proyecto; }
+    void setProyectoActual(const std::string& proyecto);
+    void seleccionarPlataformaAndroid(bool desplegarAlFinalizar = false);
 
     // Proyecto del que se exporta (el que la barra de menu reflejo). Vacio
     // cuando no hay ninguno: entonces la exportacion no puede lanzarse.
@@ -78,7 +80,47 @@ private:
     bool cerrado_ = false;
     char nombreEjecutable_[256] = "MiJuego";
     char nombreProyectoExportado_[256] = "Exportacion";
-    int plataformaIdx_ = 0; // 0 = Linux, 1 = Windows
+    int plataformaIdx_ = 0; // 0 = Linux, 1 = Windows, 2 = Android
+    // Icono del ejecutable / app (Linux, Windows, Android):
+    char rutaIcono_[512] = "";
+    // Firma digital del ejecutable / paquete:
+    bool firmaHabilitada_ = false;
+    char firmaCertificado_[512] = "";
+    char firmaPasswordCert_[128] = "";
+    char firmaTimestamp_[256] = "http://timestamp.digicert.com";
+    char firmaClaveGpg_[128] = "";
+    char firmaKeystore_[512] = "";
+    char firmaPasswordKeystore_[128] = "";
+    char firmaAliasKeystore_[128] = "";
+    char firmaPasswordClave_[128] = "";
+    // Opciones especificas de Android:
+    char androidPackage_[128] = "com.funshi.juego";
+    int androidVersionCode_ = 1;
+    char androidVersionName_[32] = "1.0.0";
+    int androidOrientacionIdx_ = 0;  // 0 = landscape, 1 = portrait, 2 = sensor
+    bool androidAbiArm64_ = true;
+    bool androidAbiX86_64_ = false;
+    bool androidModoDebug_ = true;
+    bool androidGenerarAab_ = false;
+    bool androidDesplegarAlFinalizar_ = false;
+    std::vector<DispositivoAndroid> dispositivosAndroid_;
+    int dispositivoAndroidIdx_ = 0;
+    bool dispositivosConsultados_ = false;
+    bool desplegarCuandoHayaDispositivo_ = false;
+    struct EstadoAdbAsync {
+        std::mutex mtx;
+        bool consultando = false;
+        bool listo = false;
+        std::vector<DispositivoAndroid> dispositivos;
+    };
+    std::shared_ptr<EstadoAdbAsync> adbAsync_ = std::make_shared<EstadoAdbAsync>();
+    std::string ultimaSalidaExportacion_;
+    bool ultimaExportacionFueAndroid_ = false;
+    std::string mensajeDespliegue_;
+    bool despliegueExito_ = false;
+
+    void aplicarValoresPorDefectoProyecto();
+    void refrescarDispositivosAndroid();
     std::unique_ptr<GameExporter> exporter_;
     // Pool de hilos donde corre la exportacion (trabajo pesado en segundo
     // plano). Se crea al exportar y se inyecta en el exportador.

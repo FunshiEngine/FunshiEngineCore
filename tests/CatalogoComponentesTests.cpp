@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,23 +27,32 @@
 //   - los tipos desconocidos y los requisitos incumplidos devuelvan nullptr,
 //   - el filtro por dimension y los submenus sean los esperados.
 //
-// Patron de autoria (ver AGENTS.md): CHECK definido en este archivo, sin
+// Patron de autoria (ver Skills): CHECK definido en este archivo, sin
 // dependencias de GUI, y salida final "OK/FALLOS: N comprobaciones".
 
 #include <iostream>
 #include <memory>
 #include <string>
 
-#include "../FunshiEngineC/src/Objetos/Componentes/Animador2D.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/CatalogoComponentes.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/CameraComponent.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Juego2D/Animador2D.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Juego2D/Tilemap.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Nucleo/CatalogoComponentes.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Escena/CameraComponent.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Colliders/CubeCollider.h"
 #include "../FunshiEngineC/src/Objetos/Componentes/Colliders/EsfereCollider.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/ComponentFactory.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Interfaz/InterfaceComponent.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Interfaz/InterfazGrafica.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Nucleo/ComponentFactory.h"
 #include "../FunshiEngineC/src/Objetos/Componentes/RigidBody/RigidBody.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/SpriteRenderer.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/Transform.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Scripting/Script.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Sombras/Sombras.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/SpriteRenderer.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Escena/Transform.h"
 #include "../FunshiEngineC/src/Objetos/GameObject.h"
 #include "../FunshiEngineC/src/Objetos/GameObjectFactory.h"
+#include "../FunshiEngineC/src/Objetos/PortapapelesComponente.h"
+#include <btBulletDynamicsCommon.h>
+#include <cmath>
 
 int total = 0;
 int fallos = 0;
@@ -74,6 +83,20 @@ void catalogoCompleto() {
     CHECK(todosConNombre, "todo descriptor tiene nombre");
     CHECK(todosConEtiqueta, "todo descriptor tiene etiqueta");
     CHECK(todosConCreador, "todo descriptor tiene creador");
+
+    // Nombre visible traducible: cada componente tiene su Texto propio (no el
+    // de respaldo) y la etiqueta es ese texto en el idioma base.
+    bool todosConTexto = true;
+    bool etiquetaEsElTextoBase = true;
+    for (const DescriptorComponente& d : descriptores) {
+        if (d.texto == Localizacion::Texto::Componente) todosConTexto = false;
+        if (d.etiqueta != Localizacion::texto(0, d.texto)) etiquetaEsElTextoBase = false;
+    }
+    CHECK(todosConTexto, "todo descriptor tiene su nombre traducible");
+    CHECK(etiquetaEsElTextoBase, "la etiqueta es el nombre en el idioma base");
+    const DescriptorComponente* camara = CatalogoComponentes::instancia().buscar("CameraComponent");
+    CHECK(camara && std::string(Localizacion::texto(1, camara->texto)) == "Camera",
+          "el nombre visible no es el del tipo de C++ (CameraComponent -> Camera)");
 
     bool sinRepetidos = true;
     for (std::size_t i = 0; i < descriptores.size() && sinRepetidos; ++i) {
@@ -156,6 +179,8 @@ void filtroDimensiones() {
           "el colisionador de esfera se ofrece en 2D");
     CHECK(collider->submenu == "Add Collider",
           "los colisionadores se agrupan en su submenu");
+    CHECK(collider->textoSubmenu == Localizacion::Texto::SubmenuColisionadores,
+          "el submenu de colisionadores tiene nombre traducible");
 
     const DescriptorComponente* cubo = cat.buscar("CubeCollider");
     CHECK(cubo != nullptr &&
@@ -290,13 +315,202 @@ void animador2D() {
           "sin bucle la animacion se detiene en el ultimo fotograma");
 }
 
+// Las sombras se agregan al objeto de la luz: sin luz no se crean, y con luz
+// se crean. El componente es propio (no una propiedad de Light) porque el
+// formato binario de los componentes no tiene versionado.
+void sombras() {
+    const auto& cat = CatalogoComponentes::instancia();
+    const DescriptorComponente* sombras = cat.buscar("Sombras");
+    CHECK(sombras != nullptr, "Sombras esta en el catalogo");
+    CHECK(dimensionesIncluyen(sombras->dimensiones, DimensionProyecto::TresD),
+          "Sombras se ofrece en 3D");
+    CHECK(!dimensionesIncluyen(sombras->dimensiones, DimensionProyecto::DosD),
+          "Sombras no se ofrece en 2D");
+
+    auto sinLuz = GameObjectFactory::createSimpleObject(nullptr);
+    CHECK(sombras->prerequisito != nullptr && !sombras->prerequisito(*sinLuz),
+          "sin luz el requisito de Sombras no se cumple");
+    CHECK(ComponentFactory::create("Sombras", *sinLuz) == nullptr,
+          "sin luz el componente de sombras no se crea");
+
+    auto conLuz = GameObjectFactory::createSimpleObject(nullptr);
+    conLuz->addComponent(ComponentFactory::create("Light", *conLuz));
+    CHECK(sombras->prerequisito(*conLuz),
+          "con luz el requisito de Sombras se cumple");
+    auto creado = ComponentFactory::create("Sombras", *conLuz);
+    auto* componente = dynamic_cast<Sombras*>(creado.get());
+    CHECK(componente != nullptr, "con luz el componente de sombras se crea");
+    CHECK(componente && componente->getResolucion() > 0,
+          "el componente de sombras nace con mapa");
+}
+
+// Las propiedades de la escena viven solo en la raiz: el menu "Agregar
+// componente" no las ofrece, pero la carga de una escena si las crea.
+void propiedadesEscenaSoloEnRaiz() {
+    const auto& cat = CatalogoComponentes::instancia();
+    const DescriptorComponente* props = cat.buscar("PropiedadesEscena");
+    CHECK(props != nullptr, "las propiedades de la escena estan en el catalogo");
+    CHECK(props && props->soloRaiz, "las propiedades de la escena son solo de la raiz");
+    int soloRaiz = 0;
+    for (const DescriptorComponente& d : cat.descriptores())
+        if (d.soloRaiz) ++soloRaiz;
+    CHECK(soloRaiz == 1, "ningun otro componente queda fuera del menu");
+    auto raiz = GameObjectFactory::createSimpleObject(nullptr);
+    CHECK(ComponentFactory::create("PropiedadesEscena", *raiz) != nullptr,
+          "la carga de una escena puede crear sus propiedades");
+}
+
+void unicidadComponentesYColliders() {
+    const auto& cat = CatalogoComponentes::instancia();
+    auto contar = [](GameObject& obj, const std::string& tipo) {
+        int n = 0;
+        ListaDE<Component*>* comps = obj.getComponents();
+        if (!comps || comps->isEmpty()) return 0;
+        for (auto* p = comps->first(); p; p = (p != comps->last()) ? comps->next(p) : nullptr) {
+            if (p->getElement() && nombreSimpleTipo(typeid(*p->getElement())) == tipo) ++n;
+        }
+        return n;
+    };
+
+    // Solo Script, InterfaceComponent e InterfazGrafica permiten multiples.
+    for (const DescriptorComponente& d : cat.descriptores()) {
+        const bool esperado = d.nombre == "Script" ||
+                              d.nombre == "InterfaceComponent" ||
+                              d.nombre == "InterfazGrafica";
+        CHECK(d.permiteMultiples == esperado,
+              "permiteMultiples coincide con la politica para " + d.nombre);
+    }
+
+    auto obj = GameObjectFactory::createSimpleObject(nullptr);
+    obj->addComponent(ComponentFactory::create("Tilemap", *obj));
+    CHECK(!cat.puedeAgregar(*obj, "Tilemap"), "no permite agregar un segundo Tilemap");
+    obj->addComponent(ComponentFactory::create("Tilemap", *obj));
+    CHECK(contar(*obj, "Tilemap") == 1, "Entity::addComponent rechaza el segundo Tilemap");
+
+    // Multiples Script e interfaces si estan permitidos.
+    obj->addComponent(ComponentFactory::create("Script", *obj));
+    obj->addComponent(ComponentFactory::create("Script", *obj));
+    CHECK(contar(*obj, "Script") == 2, "un objeto admite multiples Script");
+
+    obj->addComponent(ComponentFactory::create("InterfaceComponent", *obj));
+    obj->addComponent(ComponentFactory::create("InterfaceComponent", *obj));
+    CHECK(contar(*obj, "InterfaceComponent") == 2,
+          "un objeto admite multiples InterfaceComponent");
+
+    obj->addComponent(ComponentFactory::create("InterfazGrafica", *obj));
+    obj->addComponent(ComponentFactory::create("InterfazGrafica", *obj));
+    CHECK(contar(*obj, "InterfazGrafica") == 2,
+          "un objeto admite multiples InterfazGrafica");
+
+    // A lo sumo un Collider total (ni repetido ni combinado con otro Collider).
+    obj->addComponent(ComponentFactory::create("CubeCollider", *obj));
+    CHECK(!cat.puedeAgregar(*obj, "CubeCollider"),
+          "no permite un segundo CubeCollider");
+    CHECK(!cat.puedeAgregar(*obj, "EsfereCollider"),
+          "no permite agregar EsfereCollider si ya existe CubeCollider");
+    CHECK(!cat.puedeAgregar(*obj, "TilemapCollider"),
+          "no permite agregar TilemapCollider si ya existe CubeCollider");
+    obj->addComponent(ComponentFactory::create("EsfereCollider", *obj));
+    CHECK(contar(*obj, "CubeCollider") == 1 && contar(*obj, "EsfereCollider") == 0,
+          "Entity::addComponent rechaza un segundo Collider de otro tipo");
+
+    // Radio dinamico: setRadio invalida y reconstruye la shape de inmediato.
+    auto objEsfera = GameObjectFactory::createSimpleObject(nullptr);
+    objEsfera->addComponent(ComponentFactory::create("EsfereCollider", *objEsfera));
+    auto* esfera = objEsfera->getComponent<EsfereCollider>();
+    CHECK(esfera != nullptr, "objeto de prueba tiene EsfereCollider");
+    if (esfera) {
+        auto* s1 = dynamic_cast<btSphereShape*>(esfera->getCollisionShape());
+        CHECK(s1 != nullptr && std::fabs(s1->getRadius() - 5.0f) < 1e-3f,
+              "shape inicial de esfera tiene radio 5");
+        esfera->setRadio(2.25f);
+        auto* s2 = dynamic_cast<btSphereShape*>(esfera->getCollisionShape());
+        CHECK(s2 != nullptr && std::fabs(s2->getRadius() - 2.25f) < 1e-3f,
+              "setRadio actualiza la shape de EsfereCollider al instante");
+    }
+}
+
+void portapapelesCopiarYPegarComponentes() {
+    auto& clip = PortapapelesComponente::instancia();
+    clip.limpiar();
+
+    auto origen = GameObjectFactory::createSimpleObject(nullptr);
+    origen->getComponent<Transform>()->setTranslatef(10.0f, 20.0f, 30.0f);
+    origen->addComponent(ComponentFactory::create("CubeCollider", *origen));
+    auto* colOrigen = origen->getComponent<CubeCollider>();
+    colOrigen->setRadio(3.5f);
+    colOrigen->setVisibleEnEscena(true);
+
+    CHECK(clip.copiar(*colOrigen), "copiar CubeCollider al portapapeles");
+    CHECK(clip.tieneDatos() && clip.tipo() == "CubeCollider",
+          "el portapapeles registra tipo y bytes del componente");
+
+    auto destino = GameObjectFactory::createSimpleObject(nullptr);
+    destino->getComponent<Transform>()->setTranslatef(50.0f, 60.0f, 70.0f);
+    CHECK(clip.puedePegarComoNuevo(*destino),
+          "destino sin collider puede pegar CubeCollider como nuevo");
+    auto copia = clip.crearCopiaPara(*destino);
+    CHECK(copia != nullptr, "crearCopiaPara instancia el CubeCollider");
+    destino->addComponent(std::move(copia));
+
+    auto* colDestino = destino->getComponent<CubeCollider>();
+    CHECK(colDestino != nullptr && std::fabs(colDestino->getRadio() - 3.5f) < 1e-3f &&
+              colDestino->estaVisibleEnEscena(),
+          "pegar CubeCollider conserva radio y visibilidad");
+    const float* posDestino = destino->getComponent<Transform>()->getTranslatef();
+    CHECK(std::fabs(posDestino[0] - 50.0f) < 1e-3f &&
+              std::fabs(posDestino[1] - 60.0f) < 1e-3f &&
+              std::fabs(posDestino[2] - 70.0f) < 1e-3f,
+          "pegar un Collider no sobrescribe el Transform del objeto destino");
+
+    // No se puede pegar como nuevo una segunda vez, pero si pegar valores.
+    CHECK(!clip.puedePegarComoNuevo(*destino),
+          "no permite pegar un segundo Collider como nuevo en destino");
+    colOrigen->setRadio(7.25f);
+    CHECK(clip.copiar(*colOrigen), "recopiar CubeCollider con radio 7.25");
+    CHECK(clip.pegarValoresEn(*colDestino, *destino),
+          "pegar valores sobrescribe el CubeCollider existente");
+    CHECK(std::fabs(colDestino->getRadio() - 7.25f) < 1e-3f,
+          "el radio del CubeCollider destino quedo actualizado a 7.25");
+
+    // Script si permite pegar varias veces como nuevo.
+    auto scriptOrig = std::make_unique<Script>();
+    scriptOrig->setNombreComponente("JugadorControl");
+    scriptOrig->setDllPath("Scripts/Jugador.cpp");
+    Script* sPtr = scriptOrig.get();
+    origen->addComponent(std::move(scriptOrig));
+    CHECK(clip.copiar(*sPtr), "copiar Script al portapapeles");
+    CHECK(clip.puedePegarComoNuevo(*destino), "primer pegado de Script permitido");
+    destino->addComponent(clip.crearCopiaPara(*destino));
+    CHECK(clip.puedePegarComoNuevo(*destino), "segundo pegado de Script permitido");
+    destino->addComponent(clip.crearCopiaPara(*destino));
+    int scriptsEnDestino = 0;
+    for (auto* p = destino->getComponents()->first(); p;
+         p = (p != destino->getComponents()->last()) ? destino->getComponents()->next(p) : nullptr) {
+        if (auto* sc = dynamic_cast<Script*>(p->getElement())) {
+            if (sc->getNombreComponente() == "JugadorControl") ++scriptsEnDestino;
+        }
+    }
+    CHECK(scriptsEnDestino == 2, "pegar Script dos veces crea dos copias independientes");
+
+    // PropiedadesEscena (soloRaiz) no se copia al portapapeles.
+    auto props = ComponentFactory::create("PropiedadesEscena", *origen);
+    CHECK(props != nullptr && !clip.copiar(*props),
+          "PropiedadesEscena (soloRaiz) no se puede copiar");
+    clip.limpiar();
+}
+
 int main() {
     catalogoCompleto();
+    propiedadesEscenaSoloEnRaiz();
     factoryCreaDesdeCatalogo();
     filtroDimensiones();
     requisitos();
     restricciones2D();
     animador2D();
+    sombras();
+    unicidadComponentesYColliders();
+    portapapelesCopiarYPegarComponentes();
 
     std::cout << (fallos == 0 ? "OK" : "FALLOS") << ": " << total
               << " comprobaciones" << std::endl;

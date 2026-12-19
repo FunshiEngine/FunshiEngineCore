@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,12 +18,14 @@
 */
 #include "AudioEngine.h"
 
+#include "GestorMusica.h"
 #include "IAudioBackend.h"
+#include "IMusicaBackend.h"
 #include "NullAudioBackend.h"
 
-#include "Configuracion/RaizAssets.h"
-
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <filesystem>
 #include <iostream>
@@ -31,7 +33,11 @@
 #include <queue>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 namespace {
 
@@ -42,20 +48,33 @@ enum class TipoComando {
     Reproducir,   // clip (ruta), handle, volumen, bucle
     Detener,      // handle
     DetenerTodo,
+    LimpiarCacheEfectos,
     Volumen,      // volumen maestro
-    PosicionSonido,  // reposiciona un sonido activo (handle, x, y, z)
+    PosicionSonido, // reposiciona un sonido activo (handle, x, y, z)
     PosicionListener, // reposiciona el listener (camara) para el audio 3D
-    Cierre        // apaga el hilo
+    Cierre,       // apaga el hilo
+    // --- musica (se ejecutan en el hilo de audio, sobre el reproductor) ---
+    EstablecerMusicas, // lista de rutas (en orden) y si se repite
+    ReproducirMusica,   // ruta, volumen, duracion del fundido
+    DetenerMusica,      // duracion del fundido de salida
+    VolumenMusica,      // volumen del bus
+    SilenciarMusica,    // silencio del bus
+    TickMusica          // deltaTime de la escena
 };
 
 struct Comando {
     TipoComando tipo = TipoComando::Iniciar;
     int handle = -1;
-    std::string clip;   // ruta del archivo del clip (ya resuelta)
+    std::string ruta;   // ruta del archivo (clip de efecto o pista de musica)
+    std::vector<std::string> rutas; // lista de pistas de musica (en orden)
     float volumen = 1.0f;
+    float duracionFundido = 0.0f;
+    float deltaTime = 0.0f;
     bool bucle = false;
     bool tienePosicion = false;
     float posicion[3] = {0.f, 0.f, 0.f};
+    bool silenciado = false;
+    bool repetirLista = true;
 };
 
 void ejecutarComando(struct AudioEngine::Impl* imp, const Comando& c);
@@ -66,15 +85,26 @@ struct AudioEngine::Impl {
     mutable std::mutex mtx;
     std::condition_variable cv;
     std::queue<Comando> pila;
-    // nombre del clip -> ruta (registro del asset; el hilo del juego lo lee).
-    std::unordered_map<std::string, std::string> clips;
+    // Lista de pistas de musica (rutas, en orden de reproduccion).
+    std::vector<std::string> musicas;
+    bool repetirMusicas = true;
     // handle propio del motor -> id devuelto por el backend.
     std::unordered_map<int, int> handleAId;
+    // Reproductor de musica. Vive en el hilo de audio (lo crea el comando
+    // Iniciar y solo se usa desde ese hilo), asi que su estado no necesita
+    // candados. Se declara DESPUES de backend para destruirse antes que el
+    // backend del que depende.
+    std::unique_ptr<GestorMusica> gestorMusica;
+    // Copia de gestorMusica->sonando() para el hilo de juego.
+    std::atomic<bool> musicaSonando{false};
     std::unique_ptr<IAudioBackend> backend;
     std::thread hilo;
     int proximoHandle = 0;
     bool cerrado = false;
     bool enEjecucion = false;
+    bool tieneListener = false;
+    float ultimoListener[3] = {0.f, 0.f, 0.f};
+    std::unordered_set<std::string> archivosValidados;
 
     explicit Impl(std::unique_ptr<IAudioBackend> b) : backend(std::move(b)) {}
 };
@@ -86,28 +116,28 @@ void ejecutarComando(AudioEngine::Impl* imp, const Comando& c) {
     switch (c.tipo) {
         case TipoComando::Iniciar:
             imp->backend->iniciar();
+            // El reproductor de musica necesita el backend de musica: se crea
+            // aqui, en el hilo de audio, y a partir de aqui solo se usa desde
+            // este hilo.
+            if (IMusicaBackend* musica = imp->backend->backendMusica()) {
+                imp->gestorMusica = std::make_unique<GestorMusica>(*musica);
+            }
             break;
         case TipoComando::Reproducir:
             // El handle del motor ya esta asignado; se traduce al id del backend
             // (que puede fallar con 0 si el archivo no existe o no hay driver).
             if (c.handle >= 0) {
                 const int id = imp->backend->reproducirArchivo(
-                    c.clip, c.volumen, c.bucle,
+                    c.ruta, c.volumen, c.bucle,
                     c.tienePosicion ? c.posicion : nullptr);
                 imp->handleAId[c.handle] = id;
             }
             break;
         case TipoComando::PosicionSonido:
-            // El handle que lleva el comando es el del motor: se traduce al id
-            // del backend (igual que en Detener) antes de reposicionar.
-            if (c.handle >= 0) {
-                const auto it = imp->handleAId.find(c.handle);
-                if (it != imp->handleAId.end() && it->second > 0)
-                    imp->backend->setPosicionSonido(it->second,
-                                                    c.posicion[0],
-                                                    c.posicion[1],
-                                                    c.posicion[2]);
-            }
+            if (c.handle >= 0)
+                imp->backend->setPosicionSonido(c.handle,
+                                                c.posicion[0], c.posicion[1],
+                                                c.posicion[2]);
             break;
         case TipoComando::PosicionListener:
             imp->backend->setListenerPosition(c.posicion[0], c.posicion[1],
@@ -126,13 +156,43 @@ void ejecutarComando(AudioEngine::Impl* imp, const Comando& c) {
             imp->backend->detenerTodo();
             imp->handleAId.clear();
             break;
+        case TipoComando::LimpiarCacheEfectos:
+            imp->backend->limpiarCacheEfectos();
+            imp->handleAId.clear();
+            break;
         case TipoComando::Volumen:
             imp->backend->setVolumenMaestro(c.volumen);
             break;
         case TipoComando::Cierre:
             imp->backend->cerrar();
             break;
+        // --- musica ---
+        case TipoComando::EstablecerMusicas:
+            if (imp->gestorMusica) {
+                imp->gestorMusica->establecerPistas(c.rutas);
+                imp->gestorMusica->establecerRepetirLista(c.repetirLista);
+            }
+            break;
+        case TipoComando::ReproducirMusica:
+            if (imp->gestorMusica)
+                imp->gestorMusica->reproducir(c.ruta, c.volumen,
+                                              c.duracionFundido);
+            break;
+        case TipoComando::DetenerMusica:
+            if (imp->gestorMusica) imp->gestorMusica->detener(c.duracionFundido);
+            break;
+        case TipoComando::VolumenMusica:
+            if (imp->gestorMusica) imp->gestorMusica->volumenBus(c.volumen);
+            break;
+        case TipoComando::SilenciarMusica:
+            if (imp->gestorMusica) imp->gestorMusica->silenciarBus(c.silenciado);
+            break;
+        case TipoComando::TickMusica:
+            if (imp->gestorMusica) imp->gestorMusica->actualizar(c.deltaTime);
+            break;
     }
+    imp->musicaSonando.store(imp->gestorMusica && imp->gestorMusica->sonando(),
+                             std::memory_order_relaxed);
 }
 
 // Hilo de trabajo: proceso comandos y, cada ~200 ms incluso en reposo, llama al
@@ -186,7 +246,7 @@ AudioEngine::AudioEngine(std::unique_ptr<IAudioBackend> backend)
 AudioEngine::~AudioEngine() {
     Comando c;
     c.tipo = TipoComando::Cierre;
-    c.clip.clear();
+    c.ruta.clear();
     {
         std::lock_guard<std::mutex> lock(impl_->mtx);
         impl_->cerrado = true;
@@ -196,64 +256,41 @@ AudioEngine::~AudioEngine() {
     if (impl_->hilo.joinable()) impl_->hilo.join();
 }
 
-void AudioEngine::registrarClip(const std::string& nombre,
-                                const std::string& ruta) {
-    std::lock_guard<std::mutex> lock(impl_->mtx);
-    impl_->clips[nombre] = ruta;
-}
-
-bool AudioEngine::clipRegistrado(const std::string& nombre) const {
-    std::lock_guard<std::mutex> lock(impl_->mtx);
-    return impl_->clips.count(nombre) > 0;
-}
-
-bool AudioEngine::eliminarClip(const std::string& nombre) {
-    std::lock_guard<std::mutex> lock(impl_->mtx);
-    return impl_->clips.erase(nombre) > 0;
-}
-
-void AudioEngine::limpiarClips() {
-    std::lock_guard<std::mutex> lock(impl_->mtx);
-    impl_->clips.clear();
-}
-
-std::vector<std::string> AudioEngine::nombresClips() const {
-    std::lock_guard<std::mutex> lock(impl_->mtx);
-    std::vector<std::string> nombres;
-    nombres.reserve(impl_->clips.size());
-    for (const auto& [nombre, ruta] : impl_->clips) nombres.push_back(nombre);
-    return nombres;
-}
-
-int AudioEngine::reproducir(const std::string& clip, float volumen, bool bucle,
+int AudioEngine::reproducir(const std::string& ruta, float volumen, bool bucle,
                             const float* posicion) {
-    // El nombre del clip se resuelve a su archivo aqui, en la fachada.
-    std::string ruta;
+    if (ruta.empty()) return -1; // sin archivo asignado
+    // El nucleo no conoce la configuracion del editor: las rutas relativas se
+    // resuelven contra el directorio de trabajo del proceso (lo fija la
+    // aplicacion que compone el motor).
+    std::string rutaResuelta = ruta;
+    // El archivo se comprueba aqui (hilo de juego) para poder avisar al que
+    // lo pidio. Las rutas ya validadas se cachean en memoria para evitar
+    // syscalls de disco en cada reproduccion de efectos frecuentes.
+    bool yaValidado = false;
     {
         std::lock_guard<std::mutex> lock(impl_->mtx);
-        const auto it = impl_->clips.find(clip);
-        if (it == impl_->clips.end()) return -1; // clip no registrado
-        ruta = it->second;
+        yaValidado = impl_->archivosValidados.count(rutaResuelta) > 0;
     }
-    // Ruta relativa: resolver contra la raiz de assets del proyecto (si hay)
-    // para que el check de existencia funcione desde cualquier cwd.
-    if (!std::filesystem::path(ruta).is_absolute() &&
-        !RaizAssets::ruta().empty())
-        ruta = RaizAssets::absolutizar(ruta);
-    // El archivo se comprueba aqui (hilo de juego) para poder avisar al que
-    // lo pidio: el backend solo puede fallar en su hilo, y entonces el que
-    // reproduce creeria que el sonido salio.
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(ruta, ec)) {
-        std::cerr << "[Audio] No se reproduce el clip '" << clip
-                  << "': el archivo '" << ruta << "' no existe\n";
-        return -1;
+    if (!yaValidado) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(rutaResuelta, ec)) {
+#ifdef __ANDROID__
+            __android_log_print(ANDROID_LOG_ERROR, "FunshiAudio",
+                                "No se reproduce '%s' (resuelta='%s'): el archivo no existe",
+                                ruta.c_str(), rutaResuelta.c_str());
+#endif
+            std::cerr << "[Audio] No se reproduce '" << ruta
+                      << "': el archivo no existe\n";
+            return -1;
+        }
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->archivosValidados.insert(rutaResuelta);
     }
     Comando c;
     c.tipo = TipoComando::Reproducir;
     c.volumen = volumen;
     c.bucle = bucle;
-    c.clip = ruta;
+    c.ruta = rutaResuelta;
     if (posicion) {
         c.tienePosicion = true;
         c.posicion[0] = posicion[0];
@@ -292,6 +329,17 @@ void AudioEngine::detenerTodo() {
     impl_->cv.notify_one();
 }
 
+void AudioEngine::limpiarCacheEfectos() {
+    Comando c;
+    c.tipo = TipoComando::LimpiarCacheEfectos;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->archivosValidados.clear();
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+}
+
 void AudioEngine::setVolumenMaestro(float volumen) {
     Comando c;
     c.tipo = TipoComando::Volumen;
@@ -323,6 +371,117 @@ void AudioEngine::setListenerPosition(float x, float y, float z) {
     c.posicion[0] = x;
     c.posicion[1] = y;
     c.posicion[2] = z;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        if (impl_->tieneListener &&
+            std::fabs(impl_->ultimoListener[0] - x) < 1e-4f &&
+            std::fabs(impl_->ultimoListener[1] - y) < 1e-4f &&
+            std::fabs(impl_->ultimoListener[2] - z) < 1e-4f) {
+            return;
+        }
+        impl_->tieneListener = true;
+        impl_->ultimoListener[0] = x;
+        impl_->ultimoListener[1] = y;
+        impl_->ultimoListener[2] = z;
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+}
+
+// ---------------------------------------------------------------------------
+// Musica
+// ---------------------------------------------------------------------------
+
+void AudioEngine::establecerMusicas(const std::vector<std::string>& rutas,
+                                     bool repetir) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->musicas = rutas;
+        impl_->repetirMusicas = repetir;
+    }
+    Comando c;
+    c.tipo = TipoComando::EstablecerMusicas;
+    c.rutas = rutas;
+    c.repetirLista = repetir;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+}
+
+std::vector<std::string> AudioEngine::musicas() const {
+    std::lock_guard<std::mutex> lock(impl_->mtx);
+    return impl_->musicas;
+}
+
+bool AudioEngine::reproducirMusica(const std::string& ruta, float volumen,
+                                    float duracionFundido) {
+    if (ruta.empty()) return false; // sin archivo asignado
+    // El archivo se comprueba aqui (hilo de juego) para poder avisar al que
+    // lo pidio: el backend solo puede fallar en su hilo, y entonces el que
+    // reproduce creeria que la pista salio.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(ruta, ec)) {
+        std::cerr << "[Audio] No se reproduce la pista de musica '" << ruta
+                  << "': el archivo no existe\n";
+        return false;
+    }
+    Comando c;
+    c.tipo = TipoComando::ReproducirMusica;
+    c.ruta = ruta;
+    c.volumen = volumen;
+    c.duracionFundido = duracionFundido;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+    return true;
+}
+
+bool AudioEngine::musicaSonando() const {
+    return impl_ && impl_->musicaSonando.load(std::memory_order_relaxed);
+}
+
+void AudioEngine::detenerMusica(float duracionFundido) {
+    Comando c;
+    c.tipo = TipoComando::DetenerMusica;
+    c.duracionFundido = duracionFundido;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+}
+
+void AudioEngine::setVolumenMusica(float volumen) {
+    Comando c;
+    c.tipo = TipoComando::VolumenMusica;
+    c.volumen = volumen;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+}
+
+void AudioEngine::silenciarMusica(bool silenciado) {
+    Comando c;
+    c.tipo = TipoComando::SilenciarMusica;
+    c.silenciado = silenciado;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mtx);
+        impl_->pila.push(std::move(c));
+    }
+    impl_->cv.notify_one();
+}
+
+void AudioEngine::actualizarMusica(float deltaTime) {
+    if (deltaTime < 0.0f) return;
+    Comando c;
+    c.tipo = TipoComando::TickMusica;
+    c.deltaTime = deltaTime;
     {
         std::lock_guard<std::mutex> lock(impl_->mtx);
         impl_->pila.push(std::move(c));

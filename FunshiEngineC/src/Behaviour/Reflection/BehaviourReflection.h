@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -143,6 +143,13 @@ std::vector<ValorCampo> valoresPorDefecto(const std::vector<DefCampo>& defs);
 // resto del motor (inyeccion, edicion en el inspector y guardado).
 std::vector<ValorCampo> alinearValores(std::vector<ValorCampo> leidos,
                                        const std::vector<DefCampo>& defs);
+// Variante con los valores iniciales extraidos de una instancia recien creada:
+// los campos ausentes en `leidos` (script nuevo o campo agregado despues) o
+// cuyo tipo cambio conservan el valor inicial declarado en el script en vez
+// de caer a 0 / cadena vacia.
+std::vector<ValorCampo> alinearValores(
+    std::vector<ValorCampo> leidos, const std::vector<DefCampo>& defs,
+    const std::vector<ValorCampo>& valoresIniciales);
 void guardarValoresCampos(std::ofstream& out,
                           const std::vector<ValorCampo>& valores);
 std::vector<ValorCampo> cargarValoresCampos(
@@ -157,6 +164,8 @@ std::vector<ValorCampo> cargarValoresCampos(std::ifstream& in);
 // tiene acceso a la escena actual (GameScene) antes de inyectar campos/objeto.
 using ResolverObjeto = std::function<GameObject*(const std::string& nombre)>;
 void fijarResolverObjetos(ResolverObjeto resolver);
+// Consulta el resolver activo (escena en edicion o en juego) por nombre.
+GameObject* resolverObjetoPorNombre(const std::string& nombre);
 
 // Resolucion de referencias a COMPONENTES de otro objeto (TagTipo::Componente).
 // A diferencia de GameObject*, un componente no tiene un nombre propio ni un

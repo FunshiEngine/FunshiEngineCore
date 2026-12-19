@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +20,7 @@
 #define MINIAUDIO_BACKEND_H
 
 #include "IAudioBackend.h"
+#include "IMusicaBackend.h"
 
 #include <cstdint>
 #include <unordered_map>
@@ -32,10 +33,10 @@
 // AudioEngine serializa todos los accesos del adaptador en su propio hilo de
 // trabajo, el hilo del juego nunca toca el hardware de audio directamente.
 //
-// Este backend es el de los EFECTOS de sonido. La musica es otro modulo
-// (GestorMusica) con su propio contrato (IMusicaBackend): aqui no hay bus ni
-// pistas.
-class MiniAudioBackend : public IAudioBackend {
+// Tambien implementa el contrato de musica: las pistas se cuelgan de un
+// grupo de miniaudio (el bus), que tiene volumen propio. El bus solo afecta
+// a la musica: los efectos de sonido no pasan por el.
+class MiniAudioBackend : public IAudioBackend, public IMusicaBackend {
 public:
     MiniAudioBackend();
     ~MiniAudioBackend() override;
@@ -47,13 +48,29 @@ public:
                           const float* posicion = nullptr) override;
     void detener(int id) override;
     void detenerTodo() override;
+    void limpiarCacheEfectos() override;
     void setVolumenMaestro(float volumen) override;
     void despachar(float deltaTime) override;
 
     void setPosicionSonido(int id, float x, float y, float z) override;
     void setListenerPosition(float x, float y, float z) override;
 
+    IMusicaBackend* backendMusica() override { return this; }
+
+    int abrirPista(const std::string& ruta) override;
+    void cerrarPista(int id) override;
+    bool reproducirPista(int id, float volumen) override;
+    void detenerPista(int id) override;
+    void volumenPista(int id, float volumen) override;
+    void volumenBus(float volumen) override;
+    void silenciarBus(bool silenciado) override;
+    EstadoPista estadoPista(int id) override;
+    float posicionPista(int id) override;
+    float duracionPista(int id) override;
+
 private:
+    void aplicarVolumenBus();
+
     struct Impl;
     Impl* impl_;
 };

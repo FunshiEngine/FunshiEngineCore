@@ -33,7 +33,7 @@
 #include <string>
 
 #include "../FunshiEngineC/src/Audio/AudioEngine.h"
-#include "../FunshiEngineC/src/Objetos/Componentes/AudioSource.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Audio/AudioSource.h"
 #include "TempPruebas.h"
 
 namespace {
@@ -56,14 +56,14 @@ void probarSinMotor() {
     std::ofstream(archivo) << "contenido";
 
     AudioSource source;
-    source.setClip("clip");
+    source.setRutaClip(archivo);
     // Sin motor: reproducir() debe retornar sin encolar nada y sin cambiar
     // el estado (isReproduciendo() sigue false).
     source.reproducir();
     CHECK(!source.isReproduciendo(),
           "sin motor, reproducir() no pone en estado sonando");
-    CHECK(source.getClip() == "clip",
-          "sin motor, el nombre del clip se conserva");
+    CHECK(source.getRutaClip() == archivo,
+          "sin motor, la ruta del clip se conserva");
 }
 
 void probarConMotorArchivoExistente() {
@@ -73,10 +73,9 @@ void probarConMotorArchivoExistente() {
 
     AudioEngine motor;  // NullAudioBackend por defecto
     motor.esperarPilaVacia();  // drena el comando Iniciar del ctor
-    motor.registrarClip("clip", archivo);
 
     AudioSource source;
-    source.setClip("clip");
+    source.setRutaClip(archivo);
     source.setMotor(&motor);
 
     source.reproducir();
@@ -95,10 +94,9 @@ void probarConMotorArchivoInexistente() {
 
     AudioEngine motor;
     motor.esperarPilaVacia();
-    motor.registrarClip("no_existe", inexistente);
 
     AudioSource source;
-    source.setClip("no_existe");
+    source.setRutaClip(inexistente);
     source.setMotor(&motor);
 
     source.reproducir();
@@ -132,9 +130,8 @@ void probarAudioEngineConPosicion() {
 
     // Reproducir con posicion: el motor copia la posicion en el comando y
     // devuelve handle.
-    motor.registrarClip("clip", archivo);
     float pos[3] = {7.f, 8.f, 9.f};
-    const int handle = motor.reproducir("clip", 0.5f, true, pos);
+    const int handle = motor.reproducir(archivo, 0.5f, true, pos);
     CHECK(handle >= 0, "reproducir() con posicion devuelve handle");
     motor.detener(handle);
     motor.esperarPilaVacia();

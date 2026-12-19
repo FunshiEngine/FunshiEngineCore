@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -32,22 +32,24 @@ class IPreviewMaterial;
 // cara de un cubo, la parte de un personaje) con su material y sus texturas.
 class SettingsMateriales : public SettingsComponent {
 private:
-	GameObject* gameObject;
-	EditorController* editor = nullptr;
-	// Vista previa de material (la esfera de muestra). Puede ser nullptr.
-	IPreviewMaterial* preview = nullptr;
-	// Preset aplicado por region (indice en la lista de regiones).
-	std::vector<int> presetsAplicados_;
-	// Nombre de la region nueva que se esta anadiendo.
-	std::string nombreNuevaRegion_;
+    GameObject* gameObject;
+    EditorController* editor = nullptr;
+    // Vista previa de material (la esfera de muestra). Puede ser nullptr.
+    IPreviewMaterial* preview = nullptr;
+    // Preset aplicado por region (indice en la lista de regiones).
+    std::vector<int> presetsAplicados_;
+    // Nombre de la region nueva que se esta anadiendo.
+    std::string nombreNuevaRegion_;
+    // Resultado de la ultima sincronizacion o alta, visible hasta la proxima.
+    std::string mensaje_;
 
 public:
-	SettingsMateriales(GameObject* gameObject, EditorController* editor,
-	                   IPreviewMaterial* preview = nullptr);
-	~SettingsMateriales();
+    SettingsMateriales(GameObject* gameObject, EditorController* editor,
+                       IPreviewMaterial* preview = nullptr);
+    ~SettingsMateriales();
 
-	virtual void showDataComponent() override;
-	virtual Component* getComponent() override;
+    virtual void showDataComponent() override;
+    virtual Component* getComponent() override;
 };
 
 #endif // SETTINGSMATERIALES_H

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,13 +19,20 @@
 #ifndef SCENE_OBJECT_TREE_H
 #define SCENE_OBJECT_TREE_H
 
-#include "../../Herramientas/TreeGUI/TreeGUI.h"
+#include <functional>
+#include <string>
+#include <unordered_set>
 
+#include "../../Herramientas/TreeGUI/TreeGUI.h"
+#include "MenuCrearInterfaz.h"
+
+class Component;
 class GameObject;
 class SceneRegistry;
 class EditorController;
 class EventBus;
 class IconosGUI;
+class CatalogoIconos;
 
 /**
  * Widget reutilizable que dibuja la jerarquia de la escena: una fila por
@@ -49,42 +56,88 @@ public:
     SceneObjectTree& operator=(const SceneObjectTree&) = delete;
 
     void bindScene(SceneRegistry* value, EditorController* controller,
-                   EventBus* bus);
+                   EventBus* bus, bool preservarEstado = false);
     void setIconosGUI(IconosGUI* iconos);
+    // Nombre de la escena abierta, para la fila de la raiz. Sin el, la fila
+    // muestra el nombre del objeto raiz.
+    void setNombreEscena(std::function<std::string()> nombre) {
+        nombreEscena_ = std::move(nombre);
+    }
+    // Icono de cada fila segun el componente principal del objeto.
+    void setResolutorIconos(const CatalogoIconos* resolutor);
+    // Texto del buscador: muestra los objetos cuyo nombre lo contiene y sus
+    // padres (abiertos), y oculta el resto. nullptr o "" muestra todo.
+    void setFiltro(const char* filtro);
     void draw();
+    // true si el ultimo draw() con filtro no encontro ningun objeto.
+    bool sinResultados() const noexcept { return sinResultados_; }
 
-    // Instanciar un prefab al soltar su .prefab desde el explorador de
-    // contenido sobre cualquier fila del arbol: la instancia nace en la raiz
-    // de la escena y queda seleccionada.
-    bool instanciarPrefabDesdeRuta(const char* ruta);
+    const std::set<int>& nodosAbiertos() const noexcept { return openNodeIds_; }
+    const std::vector<GameObject*>& ordenVisible() const noexcept {
+        return ordenVisible_;
+    }
+    void fijarNodosAbiertos(const std::set<int>& ids) {
+        openNodeIds_ = ids;
+        sincronizarAperturaImGui_ = true;
+    }
 
 private:
     TreeIG::RowResult drawRow(GameObject* object, bool wasOpen);
+    // Fila de la escena (la raiz): la selecciona para ver sus propiedades y
+    // ofrece vaciarla. Tambien recibe objetos para llevarlos a la raiz.
+    void dibujarFilaEscena();
+    std::string nombreEscenaVisible() const;
     void applyDeferredOperations();
-    void resetState();
+    void resetState(bool limpiarNodosAbiertos = true);
     void unbind();
     void dibujarDialogosModales();
     void manejarAtajos();
     static bool esDescendiente(GameObject* nodo, GameObject* ancestro);
+    void prepararFiltro();
+    ImTextureID iconoDe(GameObject* object) const;
 
     SceneRegistry* scene = nullptr;
     EditorController* editor = nullptr;
     EventBus* events = nullptr;
     size_t eventSubscription = 0;
     IconosGUI* iconosGUI = nullptr;
+    const CatalogoIconos* resolutorIconos_ = nullptr;
 
-    // Nodos abiertos en la jerarquia (estado de colapso persistente).
-    TreeIG::OpenState openNodes;
+    // Buscador: texto vigente, objetos que se muestran con el filtro y
+    // objetos que tienen hijos (sin hijos la fila no lleva flecha).
+    std::string filtro_;
+    std::unordered_set<const GameObject*> visibles_;
+    std::unordered_set<const GameObject*> conHijos_;
+    bool sinResultados_ = false;
+    // Borde izquierdo de las filas: el fondo de la seleccion va de aca al
+    // borde derecho, cubriendo tambien la sangria de los hijos.
+    float izquierdaFilas_ = 0.0f;
+
+    // Nodos abiertos en la jerarquia indexados por ID estable del GameObject,
+    // de modo que el arbol no se colapse al restaurar snapshot de simulacion.
+    std::set<int> openNodeIds_;
+    bool sincronizarAperturaImGui_ = false;
     // Estado de renombrado en linea (doble click o menu Renombrar).
     GameObject* renombrando = nullptr;
     GameObject* objetoSeleccionPendiente = nullptr;
     ImVec2 posicionInicioSeleccion = ImVec2(0.0f, 0.0f);
     GameObject* objetoBajoMouseAlSoltar_ = nullptr;
+    GameObject* anclaSeleccion_ = nullptr;
+    bool seleccionConShiftPendiente_ = false;
+    bool seleccionConCtrlPendiente_ = false;
+    std::vector<GameObject*> ordenVisible_;
     // Operaciones diferidas: esperan al final del recorrido para mutar el
     // arbol con seguridad.
     GameObject* objetoAEliminar = nullptr;
     GameObject* objetoAReParentar = nullptr;
     GameObject* objetoPadreNuevo = nullptr;
+    // Archivo del explorador soltado sobre una fila (diferido como el resto).
+    std::string archivoSoltado_;
+    GameObject* objetoDestinoArchivo_ = nullptr;
+    // Componente arrastrado desde el Inspector y soltado sobre una fila.
+    int origenObjetoComponente_ = -1;
+    Component* componenteSoltado_ = nullptr;
+    GameObject* objetoDestinoComponente_ = nullptr;
     // Portapapeles de copiar/pegar (Ctrl+C/X/V): no es dueño, solo observa.
     // Pegar varias veces el mismo objeto conserva el portapapeles; cortar lo
     // vacia al pegar (es mover). El pegado tambien es diferido.
@@ -92,11 +145,21 @@ private:
     bool cortePendiente = false;
     GameObject* objetoAPegar = nullptr;
     GameObject* padreDePegado = nullptr;
+    // Creacion diferida desde el menu contextual de la escena o de un objeto:
+    // se ejecuta al terminar el recorrido del arbol para no invalidar iteradores.
+    GameObject* padreCreacionPendiente_ = nullptr;
+    bool crearSimplePendiente_ = false;
+    bool crearUiPendiente_ = false;
+    MenuCrearInterfaz::ElementoUI elementoUiPendiente_ =
+        MenuCrearInterfaz::ElementoUI::Canvas;
     // Desanidar a raiz diferido: el objeto a mover a la raiz.
     GameObject* objetoADesanidar = nullptr;
 
     // Estado de dialogos modales (click derecho -> Cambiar ID / Renombrar / Eliminar).
-    enum class DialogoTipo { Ninguno, CambiarID, Renombrar, Eliminar, CrearPrefab };
+    std::function<std::string()> nombreEscena_;
+    bool vaciarEscenaPendiente_ = false;
+
+    enum class DialogoTipo { Ninguno, CambiarID, Renombrar, Eliminar, CrearPrefab, VaciarEscena };
     DialogoTipo dialogoActivo = DialogoTipo::Ninguno;
     GameObject* objetoEnDialogo = nullptr;
     char bufferDialogo[256] = "";

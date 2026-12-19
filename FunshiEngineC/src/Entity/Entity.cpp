@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,8 +16,7 @@
 
     SPDX-License-Identifier: Apache-2.0
 */
-#include "Entity.h"
-#include <algorithm>
+#include "EntityDetalle.h"
 
 Entity::Entity()
     : components(std::make_unique<ListaDE<Component*>>()) {
@@ -81,3 +80,107 @@ void Entity::setParentEntity(Entity* parent) {
     }
 }
 
+void Entity::addComponent(Component* component) {
+    addComponent(std::unique_ptr<Component>(component));
+}
+
+void Entity::addComponent(
+    std::unique_ptr<Component> component)
+{
+    if (!component || components->isElement(component.get()))
+        return;
+
+    // Solo Script, InterfaceComponent e InterfazGrafica admiten multiples
+    // instancias por objeto. Los derivados de Collider son mutuamente
+    // exclusivos (maximo uno por objeto) y el resto de componentes es unico
+    // por tipo.
+    const std::string tipo = nombreSimpleTipo(typeid(*component));
+    const DescriptorComponente* desc =
+        CatalogoComponentes::instancia().buscar(tipo);
+    const bool esCollider =
+        (desc && desc->esCollider) ||
+        dynamic_cast<Collider*>(component.get()) != nullptr;
+    if (esCollider) {
+        if (getComponent<Collider>() != nullptr) return;
+    } else if (!desc || !desc->permiteMultiples) {
+        if (hasComponent(desc ? desc->nombre : tipo)) return;
+    }
+
+    Component* rawComponent = component.get();
+
+    componentOwners.emplace_back(
+        std::move(component)
+    );
+
+    components->addLast(rawComponent);
+}
+
+void Entity::deleteComponent(Component* component) {
+
+    if (component == nullptr ||
+        !components ||
+        !components->isElement(component))
+        return;
+
+    components->deleteByElement(component);
+
+    componentOwners.erase(
+        std::remove_if(
+            componentOwners.begin(),
+            componentOwners.end(),
+            [component](
+                const std::unique_ptr<Component>& owned)
+            {
+                return owned.get() == component;
+            }
+        ),
+        componentOwners.end()
+    );
+}
+
+std::unique_ptr<Component> Entity::extractComponent(Component* component) {
+    if (component == nullptr || !components ||
+        !components->isElement(component))
+        return nullptr;
+
+    components->deleteByElement(component);
+
+    for (auto it = componentOwners.begin(); it != componentOwners.end();
+         ++it) {
+        if (it->get() == component) {
+            auto result = std::move(*it);
+            componentOwners.erase(it);
+            return result;
+        }
+    }
+    return nullptr;
+}
+
+Component* Entity::getComponentByName(const std::string& typeName) {
+    return const_cast<Component*>(
+        static_cast<const Entity*>(this)->getComponentByName(typeName));
+}
+
+const Component* Entity::getComponentByName(const std::string& typeName) const {
+    if (!components || components->isEmpty()) return nullptr;
+    Position<Component*>* position = components->first();
+    while (position != nullptr) {
+        const Component* comp = position->getElement();
+        if (comp) {
+            std::string name = nombreSimpleTipo(typeid(*comp));
+            if (name == typeName) return comp;
+        }
+        position = (position != components->last())
+                       ? components->next(position)
+                       : nullptr;
+    }
+    return nullptr;
+}
+
+bool Entity::hasComponent(const std::string& typeName) const {
+    return getComponentByName(typeName) != nullptr;
+}
+
+ListaDE<Component*>* Entity::getComponents() {
+    return components.get();
+}

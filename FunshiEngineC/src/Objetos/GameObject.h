@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,21 +21,20 @@
 
 #include <cfloat>
 #include <memory>
+#include <cstddef>
 #include <string>
+#include <string_view>
 
 #include "../Herramientas/TypeUtils.h"
-#include "../Objetos/Componentes/Transform.h"
-#include "../Objetos/Componentes/Color.h"
-#include "../GestorDeArchivos/Binario.h"
+#include "ObjetoHandle.h"
+#include "Componentes/Escena/Transform.h"
 #include "../Estructuras/Comparable.h"
-#include "../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
-#include "../Objetos/Componentes/Colliders/EsfereCollider.h"
-#include "../Objetos/Componentes/Colliders/CubeCollider.h"
-#include "../Objetos/Componentes/Colliders/MallaCollider.h"
-#include "../Objetos/Componentes/RigidBody/RigidBody.h"
-#include "../Objetos/Componentes/Script.h"
-#include "../Objetos/Componentes/Model.h"
 #include "../Entity/Entity.h"
+
+// El objeto del dominio no conoce los componentes concretos: solo los declara
+// para poder apuntarlos. Quien los usa incluye su propia cabecera (y el
+// CatalogoComponentes es quien los crea por nombre).
+class Color;
 
 class GameObject : public Comparable<GameObject>, public Entity {
 protected:
@@ -43,32 +42,22 @@ protected:
     int id = 0;
     int tam = 1;
     std::string tag_ = "Untagged";
-    // Buffer reutilizable para el global transform. NO puede ser un
-    // unique_ptr recreado por llamada: getGlobalTransform() devuelve puntero a
-    // este miembro y otros sistemas (gizmo, colliders, settings) lo guardan
-    // entre frames; si se reasignara, quedarian punteros a memoria liberada
-    // (heap-use-after-free). El valor se sobrescribe en cada llamada, pero la
-    // direccion es estable mientras el GameObject viva.
-    Transform globalTransformCache;
-
-    // Dirty tracking para autosave de escena: indica si el objeto ha cambiado
-    // desde el ultimo guardado.
-    bool dirty_ = false;
+    bool dirty_ = false;  // Para autosave de escena
+    ObjetoHandle handleRuntime_{};
 public:
     explicit GameObject(Entity* origin);
     GameObject();
     ~GameObject() override;
 
-    char inputName[25] = "";
+    static constexpr std::size_t kLargoNombreLegacy = 25;
+    static constexpr std::size_t kMaxNombre = 256;
+
+    char inputName[kMaxNombre] = "";
     color auxColor = {0.0f, 0.0f, 0.0f, 1.0f};
 
-    void addComponent(Component* component) override;
-    void addComponent(std::unique_ptr<Component> component);
-    void deleteComponent(Component* component) override;
-    std::unique_ptr<Component> extractComponent(Component* component);
-    Component* getComponentByName(const std::string& typeName);
-    bool hasComponent(const std::string& typeName);
-    ListaDE<Component*>* getComponents() override;
+    const char* getName() const noexcept { return inputName; }
+    bool setName(std::string_view nuevoNombre);
+
     int compareTo(GameObject* other) override;
     float distanciaA(GameObject* other);
     void setId(int id);
@@ -79,9 +68,11 @@ public:
     Color* getColor();
     int getId();
     bool getState();
+    bool estaActivoEnJerarquia() const noexcept;
     int getTam();
     const std::string& getTag() const noexcept { return tag_; }
     void setTag(std::string tag);
+    ObjetoHandle getHandle() const noexcept { return handleRuntime_; }
 
     // Dirty tracking: indica si el objeto ha cambiado desde el último
     // guardado, para que scene.autosave sepa qué objetos persistir.
@@ -93,24 +84,16 @@ public:
     // la entidad no necesita conocer la capa de Rendering.
 
 protected:
-    void serializeGlobalAtributes() override;
+    // Atributos propios del objeto de juego (id, nombre, estado, tam y tag):
+    // los escribe el objeto porque su formato es parte del binario de escena.
+    std::uint32_t serializeFlags() const override;
     void serializeLocalAtributes() override;
-    void serializeExternalAtributes() override;
-    void serializeTransformOrigin() override;
-    void deserializeGlobalAtributes() override;
     void deserializeLocalAtributes() override;
-    void deserializeExternalAtributes() override;
-    void deserializeTransformOrigin() override;
-    void serializeEntityComponents() override;
-    void deserializeEntityComponents() override;
-    void serializeEntity() override;
-    void deserializeEntity() override;
 
 public:
     virtual void update(float deltaTime);
     bool saveEntity(std::string filename) override;
     bool loadEntity(std::string filename) override;
-    Transform* getGlobalTransform() override;
 };
 
 #endif

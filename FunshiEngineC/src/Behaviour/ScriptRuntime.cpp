@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,15 +19,20 @@
 #include "ScriptRuntime.h"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <vector>
 
 #include "Backends/BackendCpp.h"
+#include "Backends/BackendRust.h"
 #include "Backends/BackendScript.h"
+#include "Hilos/TareasScript.h"
 
 #if defined(FUNSHI_JAVA)
 #include "Backends/BackendJava.h"
+#include "Backends/BackendKotlin.h"
 #endif
 
 namespace {
@@ -37,8 +42,10 @@ std::map<std::string, std::unique_ptr<BackendScript>>& backendRegistro() {
     static std::map<std::string, std::unique_ptr<BackendScript>> registro;
     if (registro.empty()) {
         registro.insert({"cpp", std::make_unique<BackendCpp>()});
+        registro.insert({"rust", std::make_unique<BackendRust>()});
 #if defined(FUNSHI_JAVA)
         registro.insert({"java", std::make_unique<BackendJava>()});
+        registro.insert({"kotlin", std::make_unique<BackendKotlin>()});
 #endif
     }
     return registro;
@@ -48,7 +55,7 @@ std::string mtimeDe(const std::string& ruta) {
     std::error_code ec;
     auto t = std::filesystem::last_write_time(ruta, ec);
     if (ec) return "";
-    return std::to_string(t.time_since_epoch().count());
+    return std::to_string(static_cast<long long>(t.time_since_epoch().count()));
 }
 } // namespace
 
@@ -59,6 +66,12 @@ const char* ScriptRuntime::lenguajeDeFuente(const std::string& fuente) {
     if (fuente.size() >= 5 &&
         fuente.compare(fuente.size() - 5, 5, ".java") == 0)
         return "java";
+    if (fuente.size() >= 3 &&
+        fuente.compare(fuente.size() - 3, 3, ".rs") == 0)
+        return "rust";
+    if (fuente.size() >= 3 &&
+        fuente.compare(fuente.size() - 3, 3, ".kt") == 0)
+        return "kotlin";
     return "";
 }
 
@@ -74,14 +87,14 @@ bool ScriptRuntime::compilarYCargar(const std::string& fuente,
                                     std::string& error) {
     const char* lenguaje = lenguajeDeFuente(fuente);
     if (!*lenguaje) {
-        error = "El fuente del script debe ser .cpp o .java:\n" + fuente;
+        error = "El fuente del script debe ser .cpp, .java, .rs o .kt:\n" + fuente;
         return false;
     }
     BackendScript* backend = backendPara(lenguaje);
     if (!backend) {
         error = "No hay backend para '" + std::string(lenguaje) + "'.";
-        if (std::string(lenguaje) == "java") {
-            error += " El motor fue compilado sin soporte Java (falta el "
+        if (std::string(lenguaje) == "java" || std::string(lenguaje) == "kotlin") {
+            error += " El motor fue compilado sin soporte JVM (falta el "
                      "JDK en el build).";
         } else {
             error += " ¿El motor fue compilado con soporte para ese lenguaje?";
@@ -91,7 +104,35 @@ bool ScriptRuntime::compilarYCargar(const std::string& fuente,
     return backend->compilarYCargar(fuente, nombreClase, salida, error);
 }
 
+namespace {
+
+std::vector<std::function<void(const void*)>>& funcionesAlSoltar() {
+    static std::vector<std::function<void(const void*)>> funciones;
+    return funciones;
+}
+
+// Cancela las tareas del script y suelta lo que dejo registrado.
+void soltarScript(TareasScript& tareas, const void* instancia) {
+    if (instancia) tareas.detenerDe(instancia);
+    else tareas.detenerTodo();
+    for (const auto& f : funcionesAlSoltar()) f(instancia);
+}
+
+}  // namespace
+
+void ScriptRuntime::alSoltarScript(std::function<void(const void*)> funcion) {
+    if (funcion) funcionesAlSoltar().push_back(std::move(funcion));
+}
+
+TareasScript& ScriptRuntime::tareas() {
+    static TareasScript instancia;
+    return instancia;
+}
+
 void ScriptRuntime::descargar(ComportamientoCargado& c) {
+    // Antes de descargar el codigo: nada del script puede seguir corriendo
+    // ni quedar una funcion suya por destruir.
+    if (c.instancia) soltarScript(tareas(), c.instancia);
     if (BackendScript* backend = backendPara(c.lenguaje))
         backend->descargar(c);
     else
@@ -99,6 +140,9 @@ void ScriptRuntime::descargar(ComportamientoCargado& c) {
 }
 
 void ScriptRuntime::descargar(ComportamientoCargado& c, GameObject* owner) {
+    // Antes de descargar el codigo: nada del script puede seguir corriendo
+    // ni quedar una funcion suya por destruir.
+    if (c.instancia) soltarScript(tareas(), c.instancia);
     if (BackendScript* backend = backendPara(c.lenguaje))
         backend->descargar(c, owner);
     else
@@ -106,24 +150,30 @@ void ScriptRuntime::descargar(ComportamientoCargado& c, GameObject* owner) {
 }
 
 void ScriptRuntime::llamarInicio(ComportamientoCargado& c, GameObject* owner) {
+    TareasScript::DuenoEnCurso dueno(c.instancia);
     if (BackendScript* backend = backendPara(c.lenguaje))
         backend->llamarInicio(c, owner);
 }
 
 void ScriptRuntime::llamarActualizar(ComportamientoCargado& c, GameObject* owner,
                                      float deltaTime) {
+    TareasScript::DuenoEnCurso dueno(c.instancia);
     if (BackendScript* backend = backendPara(c.lenguaje))
         backend->llamarActualizar(c, owner, deltaTime);
 }
 
 void ScriptRuntime::llamarDetener(ComportamientoCargado& c, GameObject* owner) {
+    TareasScript::DuenoEnCurso dueno(c.instancia);
     if (BackendScript* backend = backendPara(c.lenguaje))
         backend->llamarDetener(c, owner);
+    // Lo que el script dejo pendiente no corre despues de onStop.
+    soltarScript(tareas(), c.instancia);
 }
 
 void ScriptRuntime::llamarContacto(ComportamientoCargado& c,
                                    GameObject* owner, Collider* propio,
                                    Collider* otro, TipoContacto tipo) {
+    TareasScript::DuenoEnCurso dueno(c.instancia);
     if (BackendScript* backend = backendPara(c.lenguaje))
         backend->llamarContacto(c, owner, propio, otro, tipo);
 }
@@ -142,9 +192,29 @@ std::vector<ReflejoScripts::ValorCampo> ScriptRuntime::extraer(
     return {};
 }
 
+namespace {
+std::atomic<bool> g_hotReloadHabilitado{true};
+}
+
+void ScriptRuntime::setHotReloadHabilitado(bool habilitado) noexcept {
+    g_hotReloadHabilitado.store(habilitado, std::memory_order_release);
+}
+
+bool ScriptRuntime::hotReloadHabilitado() noexcept {
+    return g_hotReloadHabilitado.load(std::memory_order_acquire);
+}
+
 bool ScriptRuntime::cambioElFuente(const ComportamientoCargado& c) {
-    if (!c.cargado || c.fuente.empty()) return false;
+#if defined(__ANDROID__)
+    // En Android los scripts van precompilados como .so dentro del APK; no hay
+    // recompilacion en caliente desde archivos fuente en disco.
+    (void)c;
+    return false;
+#else
+    if (!g_hotReloadHabilitado.load(std::memory_order_acquire)) return false;
+    if (!c.cargado || c.precompilado || c.fuente.empty()) return false;
     return mtimeDe(c.fuente) != c.mtimeFuente;
+#endif
 }
 
 ScriptRuntime::EstadoHerramientas ScriptRuntime::estadoHerramientas() {
@@ -152,6 +222,10 @@ ScriptRuntime::EstadoHerramientas ScriptRuntime::estadoHerramientas() {
     auto& registro = backendRegistro();
     if (auto it = registro.find("cpp"); it != registro.end())
         e.compiladorCpp = BackendCpp::compiladorRuta();
+    e.soporteRust = true;
+    e.rustc = BackendRust::rustcRuta();
+    e.cargo = BackendRust::cargoRuta();
+    e.rustcDisponible = BackendRust::disponible();
 #if defined(FUNSHI_JAVA)
     e.soporteJava = true;
     if (auto it = registro.find("java"); it != registro.end()) {
@@ -160,12 +234,19 @@ ScriptRuntime::EstadoHerramientas ScriptRuntime::estadoHerramientas() {
         e.libjvm = BackendJava::libjvmRuta();
         e.jvmArrancada = BackendJava::jvmArrancada();
     }
+    e.soporteKotlin = true;
+    e.kotlinc = BackendKotlin::kotlincRuta();
+    e.kotlinStdlib = BackendKotlin::kotlinStdlibRuta();
+    e.kotlincDisponible = BackendKotlin::disponible();
 #endif
     e.cache = BackendCpp::cacheDir();
     return e;
 }
 
 void ScriptRuntime::apagarScripts() {
+    // Las tareas que queden se liberan antes de apagar los backends (las de
+    // Java sueltan referencias del JVM al liberarse).
+    soltarScript(tareas(), nullptr);
 #if defined(FUNSHI_JAVA)
     if (BackendJava::jvmArrancada()) BackendJava::apagarJvm();
 #endif

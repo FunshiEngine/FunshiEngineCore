@@ -1,0 +1,111 @@
+/*
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
+    Copyright 2026 Gianfranco Ivan Enrique
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+        http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+    SPDX-License-Identifier: Apache-2.0
+*/
+#ifndef SCENE_REGISTRY_H
+#define SCENE_REGISTRY_H
+
+#include <cstdint>
+#include <memory>
+#include <set>
+#include <unordered_map>
+#include <vector>
+
+#include "../../Estructuras/ListasEnlazadas/ListasDoblementeEnlazada/ListaDE.h"
+#include "../../Estructuras/Trees/ArbolesEnlazados/ArbolEnlazado.h"
+#include "../../Objetos/ObjetoHandle.h"
+
+class GameObject;
+template <typename E> class Position;
+
+/**
+ * Owns all scene GameObjects and the structural hierarchy.
+ *
+ * The tree and linear list expose raw pointers only as non-owning views. A
+ * caller must never delete an object returned by this class.
+ */
+class SceneRegistry {
+private:
+    std::vector<std::unique_ptr<GameObject>> ownedGameObjects;
+    ArbolEnlazado<GameObject*> entitys;
+    ListaDE<GameObject*> gameObjects;
+    // La vista lineal solo se reconstruye tras una mutacion; GameScene la
+    // consulta 2 veces por frame y reconstruir siempre fugaba nodos.
+    bool viewDirty = true;
+
+    // IDs liberados por borrados definitivos (no deshechos). Se reutilizan del
+    // menor al mayor antes de volver a max+1. restoreSubtree y createObject con
+    // id explicito los retiran para que no se repartan dos veces.
+    std::set<int> idsLibres_;
+    std::unordered_map<std::uint64_t, GameObject*> indicePorHandle_;
+    std::unordered_map<const GameObject*, Position<GameObject*>*> posicionPorObjeto_;
+    std::unordered_map<int, GameObject*> indicePorId_;
+    int maxIdVisto_ = 0;
+    int enCargaLote_ = 0;
+
+    void createDefaultRoot();
+    void refreshTransformOrigins(Position<GameObject*>* parent);
+    void registrarIndicesObjeto(GameObject* obj, Position<GameObject*>* pos);
+    void desregistrarIndicesObjeto(GameObject* obj);
+
+public:
+    SceneRegistry();
+    ~SceneRegistry();
+
+    // Non-owning compatibility views. The registry remains the sole owner.
+    ArbolEnlazado<GameObject*>* getEntitysTree() noexcept { return &entitys; }
+    ListaDE<GameObject*>* getGameObjects() noexcept { return &gameObjects; }
+
+    void refreshGameObjectView();
+    // Modo carga en lote: difiere refreshGameObjectView() hasta terminar
+    // toda la insercion del arbol (carga O(N) en lugar de O(N^2)).
+    void iniciarCargaLote() noexcept { ++enCargaLote_; }
+    void finalizarCargaLote();
+    // Non-owning pointer into ownedGameObjects.
+    GameObject* getRoot() const noexcept;
+    bool contains(GameObject* object) const noexcept;
+    GameObject* resolver(ObjetoHandle handle) const noexcept;
+    bool contiene(ObjetoHandle handle) const noexcept;
+
+    // Ownership of object is transferred to the registry.
+    GameObject* createObject(std::unique_ptr<GameObject> object,
+                             GameObject* parent = nullptr);
+    // Menor id libre o max+1 (minimo 1). No reserva: es una consulta para el
+    // serializador y para quien necesite anticipar el id.
+    int siguienteIdDisponible() const noexcept;
+    // Toma el menor id libre (lo saca de la lista) o max+1. Lo usa createObject
+    // y el serializador al sanar un hijo con id 0.
+    int reservarSiguienteId();
+    bool replaceRoot(std::unique_ptr<GameObject> root);
+    bool deleteObject(GameObject* object);
+    bool deleteObjectByID(int id);
+    bool reparent(GameObject* object, GameObject* parent);
+    void clear();
+
+    // Operaciones de undo/redo: desacoplan ownership del GameObject de la
+    // estructura de arbol. take* devuelven los unique_ptr que poseia el registro
+    // (y desconectan los nodos del arbol) para que un comando los conserve y
+    // los restaure con restore*. No se permite desacoplar la raiz (id 0).
+    GameObject* getObjectByID(int id) const;
+    std::unique_ptr<GameObject> takeObject(GameObject* object);
+    std::vector<std::unique_ptr<GameObject>> takeSubtree(GameObject* object);
+    std::vector<std::unique_ptr<GameObject>> takeAllNonRoot();
+    GameObject* restoreSubtree(std::vector<std::unique_ptr<GameObject>> objects,
+                               GameObject* parent);
+};
+
+#endif

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +20,7 @@
 #define TREE_GUI_H
 
 #include <set>
+#include <type_traits>
 #include <imgui.h>
 
 #include "../Estructuras/Trees/ArbolesEnlazados/ArbolEnlazado.h"
@@ -54,6 +55,8 @@ struct RowResult {
 template <typename T, typename Fn>
 void forEachChild(TNodo<T>* node, Fn&& fn) {
     ListaDE<TNodo<T>*>* children = node->getChilds();
+    // Una carpeta vacia no tiene hijos: first() lanza con la lista vacia.
+    if (!children || children->isEmpty()) return;
     Position<TNodo<T>*>* child = children->first();
     while (child) {
         fn(child->getElement());
@@ -80,14 +83,18 @@ void drawTreeKeyed(ArbolEnlazado<T>* tree, Position<T>* pos,
     T element = node->getElement();
     if (!element) return;
 
-    // PushID por nodo: mientras el elemento viva, su puntero es una clave
-    // estable y unica (evita IDs de ImGui compartidos entre nodos iguales).
-    ImGui::PushID((const void*)element);
-
     // La clave de colapso NO tiene que ser el puntero del elemento: clave =
     // keyOf(element) admite claves que sobreviven a una reconstruccion del
-    // arbol (p.ej. la ruta de un archivo) o punteros (como antes).
+    // arbol (p.ej. id de GameObject o ruta de archivo) o punteros.
+    // Si la clave es un entero (p. ej. GameObject::getId()), tambi\u00e9n se usa
+    // como ID estable de ImGui para que el colapso sobreviva a recargas.
     const auto key = keyOf(element);
+    if constexpr (std::is_integral_v<std::decay_t<decltype(key)>>) {
+        ImGui::PushID(static_cast<int>(key));
+    } else {
+        ImGui::PushID((const void*)element);
+    }
+
     const bool wasOpen = openState.count(key) != 0;
     const RowResult result = drawRow(element, wasOpen);
 

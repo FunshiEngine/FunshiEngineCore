@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,45 +19,65 @@
 #include "SettingsSombras.h"
 
 #include "../../../Objetos/GameObject.h"
+#include "../../../Objetos/Componentes/Escena/Light.h"
 #include "../../../Objetos/Componentes/Sombras/Sombras.h"
 #include <imgui.h>
+#include "../../../Localizacion/Localizacion.h"
+#include "../../Widgets/Widgets.h"
+
+using Localizacion::Texto;
 
 SettingsSombras::SettingsSombras(GameObject* gameObject)
     : SettingsComponent(demangle(typeid(Sombras).name())), gameObject(gameObject) {}
 
 void SettingsSombras::showDataComponent() {
-    Sombras* sombras = gameObject->getComponent<Sombras>();
+    Sombras* sombras = objetivo<Sombras>(gameObject);
     if (!sombras) return;
 
-    ImGui::Text("===Sombras===");
-
     bool activado = sombras->estaActivado();
-    if (ImGui::Checkbox("Proyecta sombra", &activado)) {
+    if (Widgets::casilla(Localizacion::tr(Texto::ProyectaSombra), &activado)) {
         sombras->setActivado(activado);
     }
 
-    int resolucion = sombras->getResolucion();
-    if (ImGui::SliderInt("Resolucion", &resolucion, 256, 4096)) {
-        sombras->setResolucion(resolucion);
+    // Resolucion: el componente solo admite potencias de dos entre 256 y 4096.
+    static const int kResoluciones[] = {256, 512, 1024, 2048, 4096};
+    static const char* kEtiquetas[] = {"256", "512", "1024", "2048", "4096"};
+    int actual = 0;
+    for (int i = 0; i < 5; ++i)
+        if (kResoluciones[i] == sombras->getResolucion()) actual = i;
+    if (Widgets::campoCombo(Localizacion::tr(Texto::Resolucion), &actual, kEtiquetas, 5)) {
+        sombras->setResolucion(kResoluciones[actual]);
     }
 
     float sesgo = sombras->getSesgo();
-    if (ImGui::SliderFloat("Sesgo", &sesgo, 0.f, 0.02f)) {
+    if (Widgets::campoFloat(Localizacion::tr(Texto::Sesgo), &sesgo, 0.001f, 0.f,
+                            Sombras::kSesgoMaximo, "%.3f")) {
         sombras->setSesgo(sesgo);
     }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", Localizacion::tr(Texto::SubeSiAparecenRayasAcne));
 
     float fuerza = sombras->getFuerza();
-    if (ImGui::SliderFloat("Fuerza", &fuerza, 0.f, 1.f)) {
+    if (Widgets::campoFloat(Localizacion::tr(Texto::Fuerza), &fuerza, 0.005f, 0.f, 1.f)) {
         sombras->setFuerza(fuerza);
     }
 
-    float radio = sombras->getRadio();
-    if (ImGui::SliderFloat("Radio", &radio, 1.f, 200.f)) {
-        sombras->setRadio(radio);
+    // La direccional encuadra un area (radio) y su profundidad abarca la
+    // escena; spot y puntual llegan hasta su alcance (distancia).
+    const Light* luz = gameObject ? gameObject->getComponent<Light>() : nullptr;
+    const bool direccional = luz && luz->getType() == LightType::DIRECTIONAL;
+    if (direccional) {
+        float radio = sombras->getRadio();
+        if (Widgets::campoFloat(Localizacion::tr(Texto::Radio), &radio, 0.25f, 0.5f, 1000.f)) {
+            sombras->setRadio(radio);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", Localizacion::tr(Texto::SoloLuzDireccionalSemiladoDel));
+        return;
     }
 
     float distancia = sombras->getDistancia();
-    if (ImGui::SliderFloat("Distancia", &distancia, 1.f, 300.f)) {
+    if (Widgets::campoFloat(Localizacion::tr(Texto::Distancia), &distancia, 0.5f, 1.f, 5000.f)) {
         sombras->setDistancia(distancia);
     }
 }

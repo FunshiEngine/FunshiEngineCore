@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,10 +25,15 @@
 #define _HAS_STD_BYTE 0
 #endif
 
-// Solo el tipo GLFWwindow; la ventana no tiene contexto grafico: la superficie
-// la crea el backend de render que se instale.
+#if defined(__ANDROID__)
+struct GLFWwindow;
+#else
+// Solo el tipo GLFWwindow; el contexto/estado GL vive en el backend.
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
+
+#include <string>
 
 class Ventana {
 private:
@@ -39,11 +44,13 @@ private:
 
 public:
     Ventana();
+    ~Ventana();
     static Ventana& getInstance();
     GLFWwindow* getWindow();
     int getWidth() const;
     int getHeight() const;
-    int initVentana();
+    int initVentana(const std::string& titulo = "FunshiEngineGL",
+                    bool cargarIconoEditor = true);
     void redimension(int ventanaWidthEjeX, int ventanaHeightEjeY);
 };
 

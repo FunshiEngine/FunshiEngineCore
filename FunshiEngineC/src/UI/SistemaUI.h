@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -54,9 +54,36 @@ public:
     // boton del HUD.
     bool hayInteractivoSobre() const { return interactivoSobre_; }
 
+    // Si el raton esta encima de un widget que lo tapa (un panel o una imagen
+    // que bloquea el raton) o de uno interactivo. El juego no usa el clic
+    // mientras sea asi.
+    bool ratonTapado() const { return ratonTapado_; }
+
     // Identificador del widget interactivo que tiene el raton encima (vacio
     // si no hay ninguno).
     const std::string& interactivoSobre() const { return idInteractivoSobre_; }
+
+    // Identificador del primer widget pulsado en el frame actual (vacio si ninguno).
+    std::string idPulsado() const {
+        for (std::size_t i = 0; i < estados_.size() && i < ids_.size(); ++i) {
+            if (estados_[i].pulsaEsteFrame) return ids_[i];
+        }
+        return {};
+    }
+
+    // Identificadores de todos los widgets pulsados en el frame actual (multi-touch).
+    std::vector<std::string> idsPulsados() const {
+        std::vector<std::string> salida;
+        for (std::size_t i = 0; i < estados_.size() && i < ids_.size(); ++i) {
+            if (estados_[i].pulsaEsteFrame) salida.push_back(ids_[i]);
+        }
+        return salida;
+    }
+
+    // Devuelve una copia de `entrada` excluyendo los punteros que fueron
+    // tapados por este sistema en la ultima llamada a `actualizar`, para pasar
+    // el resto a capas o canvases inferiores sin bloquear dedos independientes.
+    EntradaUI filtrarNoTapados(const EntradaUI& entrada) const;
 
     // Borra los flancos de pulsacion (los "pulsado en este frame").
     void limpiarClics();
@@ -81,6 +108,9 @@ private:
     std::vector<std::string> ids_;
     std::string idInteractivoSobre_;
     bool interactivoSobre_ = false;
+    bool ratonTapado_ = false;
+    std::vector<bool> punterosTapados_;
+    bool usoVectorPunteros_ = false;
 };
 
 #endif // SISTEMAUI_H

@@ -1,0 +1,1372 @@
+/*
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
+    Copyright 2026 Gianfranco Ivan Enrique
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+        http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+    SPDX-License-Identifier: Apache-2.0
+*/
+#include "SceneSerializationTestsDetalle.h"
+#include "../FunshiEngineC/src/Comandos/Componentes/AgregarComponenteComando.h"
+#include "../FunshiEngineC/src/Comandos/Objetos/BorrarObjetoComando.h"
+#include "../FunshiEngineC/src/Comandos/Objetos/CrearObjetoComando.h"
+#include "../FunshiEngineC/src/GUI/SceneGUI/MenuCrearInterfaz.h"
+#include "../FunshiEngineC/src/Objetos/ClonadorObjetos.h"
+#include <ImGuiColorTextEdit/TextEditor.h>
+#include "../FunshiEngineC/src/Objetos/Componentes/Audio/AudioSource.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Audio/Musica.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Escena/Grid.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Escena/Light.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Render/SpriteRenderer.h"
+#include "../FunshiEngineC/src/Iluminacion/LightSystem.h"
+#include "../FunshiEngineC/src/Objetos/Componentes/Escena/PropiedadesEscena.h"
+#include "../FunshiEngineC/src/Scenes/Editor/HerramientaCanvas.h"
+#include "../FunshiEngineC/src/Scenes/Editor/RastreadorCambiosEscena.h"
+#include "../FunshiEngineC/src/Scenes/Editor/SeleccionMultiple.h"
+#include "../FunshiEngineC/src/Scenes/Juego/AplicadorPropiedadesEscena.h"
+#include "../FunshiEngineC/src/Scenes/Juego/CompiladorScriptsEscena.h"
+#include "../FunshiEngineC/src/Scenes/Juego/GestorCamarasEscena.h"
+#include "../FunshiEngineC/src/Scenes/Juego/RecolectorCanvas.h"
+
+#include <cstdint>
+
+// Las escenas viejas pueden traer un bloque de la interfaz nativa anterior.
+// Este componente de prueba escribe ese mismo formato con su mismo nombre de
+// tipo para comprobar que la carga lo salta sin desalinear lo que sigue.
+class UIComponent : public Component {
+protected:
+    void serializeComponent(std::ofstream* file) override {
+        const std::size_t marca = 0x55494A31u;
+        const std::uint8_t version = 3, activo = 1;
+        const float z = 2.0f;
+        const std::string bloque(37, 'x');
+        const std::size_t tamano = bloque.size();
+        file->write(reinterpret_cast<const char*>(&marca), sizeof(marca));
+        file->write(reinterpret_cast<const char*>(&version), sizeof(version));
+        file->write(reinterpret_cast<const char*>(&activo), sizeof(activo));
+        file->write(reinterpret_cast<const char*>(&z), sizeof(z));
+        file->write(reinterpret_cast<const char*>(&tamano), sizeof(tamano));
+        file->write(bloque.data(), static_cast<std::streamsize>(tamano));
+    }
+    void deserializeComponent(std::ifstream*) override {}
+};
+
+namespace {
+
+struct CarpetaCanvas {
+    TempPruebas::CarpetaPrueba carpeta;
+    std::string prefijo;
+    std::string pathTxt;
+    std::string semiPath;
+
+    explicit CarpetaCanvas(const char* nombre) : carpeta(nombre) {
+        const fs::path base = carpeta.ruta();
+        std::error_code ec;
+        fs::create_directories(base / "Scene", ec);
+        prefijo = (base / "Scene").string();
+        pathTxt = (base / "SceneBBDDObjetos.txt").string();
+        semiPath = (base / "Scene").string() + "/";
+    }
+};
+
+GameObject* buscarPorNombre(Entity* nodo, const std::string& nombre) {
+    auto* objeto = dynamic_cast<GameObject*>(nodo);
+    if (objeto && nombre == objeto->inputName) return objeto;
+    for (Entity* hijo : nodo->getChildEntities())
+        if (GameObject* encontrado = buscarPorNombre(hijo, nombre)) return encontrado;
+    return nullptr;
+}
+
+GameObject* crearHijo(EditorController& editor, GameObject* padre, const char* nombre) {
+    auto obj = GameObjectFactory::createSimpleObject(padre, nombre);
+    return editor.createGameObject(std::move(obj), padre);
+}
+
+} // namespace
+
+// --- El Canvas y sus elementos se guardan y se recargan ----------------------
+void canvasSobreviveElGuardado() {
+    CarpetaCanvas dir("funshi_canvas_escena");
+    {
+        SceneRegistry registry;
+        EventBus events;
+        AssetManager assets;
+        EditorController editor(&registry, nullptr, &events, &assets);
+        SceneSerializer serializer(&registry, &editor, &assets);
+
+        GameObject* hud = crearHijo(editor, registry.getRoot(), "HUD");
+        auto canvas = std::make_unique<Canvas>();
+        canvas->datos().orden = 4;
+        canvas->datos().modoEscalado = 0;
+        canvas->datos().factorFijo = 1.5f;
+        hud->addComponent(std::move(canvas));
+
+        GameObject* fondo = crearHijo(editor, hud, "Fondo");
+        auto rect = std::make_unique<RectTransformUI>();
+        rect->datos().anclaMin[0] = 0.0f;
+        rect->datos().anclaMax[0] = 1.0f;
+        rect->datos().posicion[1] = 12.0f;
+        rect->datos().tamano[0] = 300.0f;
+        fondo->addComponent(std::move(rect));
+        auto panel = std::make_unique<PanelUI>();
+        panel->datos().color[2] = 0.75f;
+        panel->datos().bloqueaRaton = false;
+        fondo->addComponent(std::move(panel));
+
+        GameObject* icono = crearHijo(editor, fondo, "Icono");
+        icono->addComponent(std::make_unique<RectTransformUI>());
+        auto imagen = std::make_unique<ImagenUI>();
+        imagen->datos().rutaTextura = "UI/corazon.png";
+        icono->addComponent(std::move(imagen));
+
+        GameObject* titulo = crearHijo(editor, fondo, "Titulo");
+        titulo->addComponent(std::make_unique<RectTransformUI>());
+        auto texto = std::make_unique<TextoUI>();
+        texto->datos().texto = "Vida: 3";
+        texto->datos().tamanoFuente = 32.0f;
+        texto->datos().alineacion = 2;
+        texto->datos().ajustarLinea = true;
+        titulo->addComponent(std::move(texto));
+
+        GameObject* jugar = crearHijo(editor, hud, "Jugar");
+        jugar->addComponent(std::make_unique<RectTransformUI>());
+        auto boton = std::make_unique<BotonUI>();
+        boton->datos().interactivo = false;
+        boton->datos().colorSobre[0] = 0.9f;
+        jugar->addComponent(std::move(boton));
+
+        GameObject* viejo = crearHijo(editor, registry.getRoot(), "Viejo");
+        viejo->addComponent(std::make_unique<UIComponent>());
+        auto despues = std::make_unique<Canvas>();
+        despues->datos().orden = 7;
+        viejo->addComponent(std::move(despues));
+
+        serializer.save(dir.prefijo);
+    }
+
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    SceneSerializer serializer(&registry, &editor, &assets);
+    serializer.load(dir.pathTxt, dir.semiPath);
+
+    GameObject* hud = buscarPorNombre(registry.getRoot(), "HUD");
+    GameObject* fondo = buscarPorNombre(registry.getRoot(), "Fondo");
+    GameObject* icono = buscarPorNombre(registry.getRoot(), "Icono");
+    GameObject* titulo = buscarPorNombre(registry.getRoot(), "Titulo");
+    GameObject* jugar = buscarPorNombre(registry.getRoot(), "Jugar");
+    CHECK(hud && fondo && icono && titulo && jugar, "los objetos del Canvas se recargan");
+    if (!(hud && fondo && icono && titulo && jugar)) return;
+    CHECK(fondo->getParentEntity() == hud && icono->getParentEntity() == fondo &&
+              titulo->getParentEntity() == fondo && jugar->getParentEntity() == hud,
+          "la jerarquia del Canvas se conserva");
+
+    auto* canvas = hud->getComponent<Canvas>();
+    CHECK(canvas && canvas->datos().orden == 4 && canvas->datos().modoEscalado == 0 &&
+              std::abs(canvas->datos().factorFijo - 1.5f) < 1e-5f,
+          "el Canvas recarga orden y escalado");
+
+    auto* rect = fondo->getComponent<RectTransformUI>();
+    CHECK(rect && rect->datos().anclaMin[0] == 0.0f && rect->datos().anclaMax[0] == 1.0f &&
+              rect->datos().posicion[1] == 12.0f && rect->datos().tamano[0] == 300.0f,
+          "el RectTransformUI recarga anclas, posicion y tamano");
+    auto* panel = fondo->getComponent<PanelUI>();
+    CHECK(panel && std::abs(panel->datos().color[2] - 0.75f) < 1e-5f &&
+              !panel->datos().bloqueaRaton,
+          "el PanelUI recarga color y bloqueo del raton");
+
+    auto* imagen = icono->getComponent<ImagenUI>();
+    CHECK(imagen && imagen->datos().rutaTextura == "UI/corazon.png",
+          "la ImagenUI recarga su textura");
+
+    auto* texto = titulo->getComponent<TextoUI>();
+    CHECK(texto && texto->datos().texto == "Vida: 3" &&
+              texto->datos().tamanoFuente == 32.0f && texto->datos().alineacion == 2 &&
+              texto->datos().ajustarLinea,
+          "el TextoUI recarga texto, tamano, alineacion y ajuste");
+
+    auto* boton = jugar->getComponent<BotonUI>();
+    CHECK(boton && !boton->datos().interactivo &&
+              std::abs(boton->datos().colorSobre[0] - 0.9f) < 1e-5f,
+          "el BotonUI recarga interactivo y colores");
+
+    GameObject* viejo = buscarPorNombre(registry.getRoot(), "Viejo");
+    auto* despues = viejo ? viejo->getComponent<Canvas>() : nullptr;
+    CHECK(despues && despues->datos().orden == 7,
+          "el bloque de la interfaz nativa anterior se salta y lo que sigue se lee bien");
+}
+
+// --- #7: Cada objeto tiene un unico Transform (incluidas las camaras) --------
+void transformUnicoPorObjeto() {
+    auto contarTransforms = [](GameObject* obj) -> int {
+        int cuenta = 0;
+        if (!obj || !obj->getComponents() || obj->getComponents()->isEmpty()) return 0;
+        auto* lista = obj->getComponents();
+        for (auto* p = lista->first(); p != nullptr;
+             p = (p != lista->last()) ? lista->next(p) : nullptr) {
+            if (dynamic_cast<Transform*>(p->getElement())) ++cuenta;
+        }
+        return cuenta;
+    };
+
+    auto obj = GameObjectFactory::createSimpleObject(nullptr, "CamaraPrueba");
+    CHECK(contarTransforms(obj.get()) == 1,
+          "un SimpleObject nace con exactamente un Transform");
+
+    Transform* original = obj->getComponent<Transform>();
+    if (original) original->setTranslatef(1.0f, 2.0f, 3.0f);
+
+    // Intentar agregar un segundo Transform debe ser ignorado sin alterar el original.
+    auto duplicado = std::make_unique<Transform>();
+    duplicado->setTranslatef(99.0f, 99.0f, 99.0f);
+    obj->addComponent(std::move(duplicado));
+
+    CHECK(contarTransforms(obj.get()) == 1,
+          "Entity::addComponent rechaza un segundo Transform");
+    CHECK(obj->getComponent<Transform>() == original &&
+              original && original->getTranslatef()[0] == 1.0f &&
+              original->getTranslatef()[1] == 2.0f &&
+              original->getTranslatef()[2] == 3.0f,
+          "el Transform original se conserva intacto tras rechazar un duplicado");
+
+    // Agregar CameraComponent reutilizando el Transform no duplica el Transform.
+    obj->addComponent(std::make_unique<CameraComponent>());
+    CHECK(contarTransforms(obj.get()) == 1 && obj->getComponent<CameraComponent>() != nullptr,
+          "una camara conserva un unico Transform");
+
+    // Otros componentes repetibles (como Script) siguen pudiendo agregarse varias veces.
+    obj->addComponent(std::make_unique<Script>());
+    obj->addComponent(std::make_unique<Script>());
+    int scripts = 0;
+    auto* lista = obj->getComponents();
+    for (auto* p = lista->first(); p != nullptr;
+         p = (p != lista->last()) ? lista->next(p) : nullptr) {
+        if (dynamic_cast<Script*>(p->getElement())) ++scripts;
+    }
+    CHECK(scripts == 2,
+          "la guarda de Transform unico no impide componentes repetibles como Script");
+}
+
+// --- #11: Reutilizacion de IDs liberados en SceneRegistry --------------------
+void reutilizacionDeIdsLiberados() {
+    SceneRegistry registry;
+    GameObject* raiz = registry.getRoot();
+    GameObject* a = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "A"), raiz);
+    GameObject* b = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "B"), raiz);
+    GameObject* c = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "C"), raiz);
+    GameObject* d = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "D"), raiz);
+    CHECK(a && b && c && d, "se crean los cuatro objetos iniciales");
+    const int idA = a->getId();
+    const int idB = b->getId();
+    const int idC = c->getId();
+    const int idD = d->getId();
+    CHECK(idA == 1 && idB == 2 && idC == 3 && idD == 4,
+          "los ids iniciales se asignan secuencialmente 1..4");
+
+    // Borrar 3 y luego 2: el siguiente disponible debe ser el menor libre (2).
+    CHECK(registry.deleteObject(c), "se borra el objeto 3");
+    CHECK(registry.deleteObject(b), "se borra el objeto 2");
+    CHECK(registry.siguienteIdDisponible() == 2,
+          "siguienteIdDisponible devuelve el menor id libre (2)");
+
+    GameObject* e = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "E"), raiz);
+    CHECK(e && e->getId() == 2, "el nuevo objeto reutiliza primero el id 2");
+    GameObject* f = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "F"), raiz);
+    CHECK(f && f->getId() == 3, "el siguiente reutiliza el id 3");
+    GameObject* g = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "G"), raiz);
+    CHECK(g && g->getId() == 5, "sin ids libres vuelve a max+1 (5)");
+
+    // Flujo undo: extraer subarbol libera su id; restaurarlo lo reclama sin duplicar.
+    auto extraido = registry.takeSubtree(e);
+    CHECK(extraido.size() == 1 && registry.siguienteIdDisponible() == 2,
+          "takeSubtree libera el id 2 para reutilizacion");
+    GameObject* restaurado = registry.restoreSubtree(std::move(extraido), raiz);
+    CHECK(restaurado && restaurado->getId() == 2,
+          "restoreSubtree recupera el id 2 si nadie lo tomo");
+    CHECK(registry.siguienteIdDisponible() == 6,
+          "tras restaurar el id 2 ya no queda libre");
+
+    // Colision controlada: si alguien tomo el id mientras estaba fuera, restore
+    // reasigna para no duplicar ids vivos.
+    auto extraido2 = registry.takeSubtree(restaurado);
+    GameObject* intruso = registry.createObject(GameObjectFactory::createSimpleObject(raiz, "Intruso"), raiz);
+    CHECK(intruso && intruso->getId() == 2,
+          "un objeto nuevo puede reutilizar el id extraido");
+    GameObject* restauradoSinChoque = registry.restoreSubtree(std::move(extraido2), raiz);
+    CHECK(restauradoSinChoque && restauradoSinChoque->getId() != 2 &&
+              restauradoSinChoque->getId() > 0,
+          "restoreSubtree reasigna el id si ya estaba ocupado por otro objeto vivo");
+
+    // clear limpia los ids libres.
+    registry.clear();
+    CHECK(registry.siguienteIdDisponible() == 1,
+          "clear vacia los ids libres y vuelve a empezar en 1");
+}
+
+// --- #3: Seleccion multiple con Shift en EditorController --------------------
+void seleccionMultipleConShift() {
+    // Helpers puros de rango y alternancia.
+    const std::vector<int> orden = {10, 20, 30, 40, 50};
+    const auto rAdelante = SeleccionMultiple::calcularRango(orden, 20, 40);
+    CHECK(rAdelante.size() == 3 && rAdelante[0] == 20 && rAdelante[2] == 40,
+          "calcularRango hacia adelante incluye ancla y destino");
+    const auto rAtras = SeleccionMultiple::calcularRango(orden, 40, 20);
+    CHECK(rAtras.size() == 3 && rAtras[0] == 20 && rAtras[2] == 40,
+          "calcularRango hacia atras devuelve el rango en orden visible");
+
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    GameObject* raiz = registry.getRoot();
+    GameObject* padre = editor.createGameObject(GameObjectFactory::createSimpleObject(raiz, "Padre"), raiz);
+    GameObject* hijo = editor.createGameObject(GameObjectFactory::createSimpleObject(padre, "Hijo"), padre);
+    GameObject* hermano = editor.createGameObject(GameObjectFactory::createSimpleObject(raiz, "Hermano"), raiz);
+
+    editor.selectObject(padre);
+    editor.agregarASeleccion(hijo);
+    editor.agregarASeleccion(hermano);
+    CHECK(editor.cantidadSeleccion() == 3 &&
+              editor.estaSeleccionado(padre) &&
+              editor.estaSeleccionado(hijo) &&
+              editor.estaSeleccionado(hermano) &&
+              editor.getSelectedObject() == hermano,
+          "agregarASeleccion arma seleccion multiple y actualiza el primario");
+
+    // Al operar en lote, el hijo cubierto por su padre seleccionado se filtra.
+    const auto raices = editor.seleccionSinDescendientes();
+    CHECK(raices.size() == 2 &&
+              SeleccionMultiple::contiene(raices, padre) &&
+              SeleccionMultiple::contiene(raices, hermano) &&
+              !SeleccionMultiple::contiene(raices, hijo),
+          "seleccionSinDescendientes omite descendientes ya cubiertos por su ancestro");
+
+    // Alternar quita el objeto y promueve otro a primario.
+    editor.alternarSeleccion(hermano);
+    CHECK(editor.cantidadSeleccion() == 2 && !editor.estaSeleccionado(hermano) &&
+              editor.getSelectedObject() == hijo,
+          "alternarSeleccion quita del conjunto y actualiza el primario");
+
+    // Borrar un ancestro limpia tanto el padre como el hijo de la seleccion.
+    editor.deleteGameObject(padre);
+    CHECK(editor.cantidadSeleccion() == 0 && editor.getSelectedObject() == nullptr,
+          "borrar un ancestro depura todo su subarbol de la seleccion multiple");
+}
+
+// --- Borrar el Texto hijo de un BotonUI lo quita al instante sin esperar a Play ---
+void borrarTextoDeBotonDesapareceAlInstante() {
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    GameObject* raiz = registry.getRoot();
+
+    GameObject* canvasObj = crearHijo(editor, raiz, "Canvas");
+    canvasObj->addComponent(std::make_unique<Canvas>());
+
+    GameObject* botonObj = crearHijo(editor, canvasObj, "Boton");
+    botonObj->addComponent(std::make_unique<RectTransformUI>());
+    botonObj->addComponent(std::make_unique<BotonUI>());
+
+    GameObject* textoObj = crearHijo(editor, botonObj, "Texto");
+    textoObj->addComponent(std::make_unique<RectTransformUI>());
+    auto textoComp = std::make_unique<TextoUI>();
+    textoComp->datos().texto = "Jugar";
+    textoObj->addComponent(std::move(textoComp));
+
+    LienzoUI lienzo;
+    RecolectorCanvas::construir(*canvasObj, 1280.0f, 720.0f, lienzo);
+    CHECK(lienzo.widgets().size() == 2 &&
+              lienzo.widgets()[0].tipo == TipoWidgetUI::Boton &&
+              lienzo.widgets()[1].tipo == TipoWidgetUI::Etiqueta &&
+              lienzo.widgets()[1].texto == "Jugar",
+          "antes de borrar, el boton tiene su etiqueta de texto hija");
+
+    // Borrar por el comando real del editor (deja el subarbol vivo en undo).
+    editor.getGestorComandos()->ejecutar(
+        std::make_unique<BorrarObjetoComando>(&editor, textoObj, &registry));
+    CHECK(botonObj->getChildEntities().empty(),
+          "al borrar el Texto hijo, se desacopla de inmediato de childEntities del boton");
+
+    RecolectorCanvas::construir(*canvasObj, 1280.0f, 720.0f, lienzo);
+    CHECK(lienzo.widgets().size() == 1 &&
+              lienzo.widgets()[0].tipo == TipoWidgetUI::Boton,
+          "el texto borrado desaparece al instante del Canvas sin necesidad de dar Play");
+
+    // Ctrl+Z lo restaura completo bajo el boton.
+    editor.getGestorComandos()->deshacer();
+    CHECK(botonObj->getChildEntities().size() == 1,
+          "deshacer vuelve a adjuntar el Texto hijo al boton");
+    RecolectorCanvas::construir(*canvasObj, 1280.0f, 720.0f, lienzo);
+    CHECK(lienzo.widgets().size() == 2 &&
+              lienzo.widgets()[1].tipo == TipoWidgetUI::Etiqueta &&
+              lienzo.widgets()[1].texto == "Jugar",
+          "deshacer restaura inmediatamente el texto del boton");
+}
+
+// --- Clonar y asignar un componente arrastrado a otro GameObject -------------
+void clonarComponenteParaOtroObjeto() {
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    GameObject* raiz = registry.getRoot();
+
+    GameObject* origen = crearHijo(editor, raiz, "Jugador");
+    auto sp = std::make_unique<SpriteRenderer>();
+    sp->setTamano(3.5f, 2.25f);
+    sp->setTint(0.2f, 0.4f, 0.8f, 0.9f);
+    sp->setUvRect(0.25f, 0.0f, 0.5f, 0.5f);
+    sp->setFiltroCercano(true);
+    SpriteRenderer* spRaw = sp.get();
+    origen->addComponent(std::move(sp));
+
+    GameObject* destino = crearHijo(editor, raiz, "Enemigo");
+    CHECK(ClonadorObjetos::clonarComponente(origen->getComponent<Transform>(), *destino) ==
+              nullptr,
+          "clonarComponente no duplica Transform");
+
+    std::unique_ptr<Component> clon =
+        ClonadorObjetos::clonarComponente(spRaw, *destino);
+    CHECK(clon != nullptr && clon.get() != spRaw,
+          "clonarComponente crea una instancia nueva e independiente");
+    editor.getGestorComandos()->ejecutar(
+        std::make_unique<AgregarComponenteComando>(&editor, destino, std::move(clon),
+                                                   &registry));
+
+    SpriteRenderer* spDestino = destino->getComponent<SpriteRenderer>();
+    CHECK(spDestino != nullptr && spDestino != spRaw &&
+              std::abs(spDestino->getTamano()[0] - 3.5f) < 1e-5f &&
+              std::abs(spDestino->getTamano()[1] - 2.25f) < 1e-5f &&
+              std::abs(spDestino->getTint()[2] - 0.8f) < 1e-5f &&
+              spDestino->getFiltroCercano(),
+          "el componente clonado conserva todas sus propiedades en el objeto destino");
+
+    editor.getGestorComandos()->deshacer();
+    CHECK(destino->getComponent<SpriteRenderer>() == nullptr,
+          "deshacer quita el componente asignado por arrastre");
+}
+
+// --- Vista compuesta de escena + interfaces al seleccionar la raiz -----------
+void mostrarTodoEnRaizDeEscena() {
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    GameObject* raiz = registry.getRoot();
+    GameObject* otro = crearHijo(editor, raiz, "Jugador");
+
+    CHECK(HerramientaCanvas::mostrarTodoEnRaiz(raiz, raiz),
+          "seleccionar la raiz de la escena activa la vista compuesta");
+    CHECK(!HerramientaCanvas::mostrarTodoEnRaiz(otro, raiz),
+          "un objeto hijo no activa la vista compuesta de raiz");
+    CHECK(!HerramientaCanvas::mostrarTodoEnRaiz(nullptr, raiz),
+          "sin seleccion no activa la vista compuesta");
+}
+
+// --- Ctrl+Z de borrado sigue funcionando tras guardar y restaurar snapshot (Play -> Stop) ---
+void undoSobreviveGuardarYRestaurarSnapshot() {
+    CarpetaCanvas dir("funshi_undo_play_snapshot");
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    SceneSerializer serializer(&registry, &editor, &assets);
+
+    GameObject* raiz = registry.getRoot();
+    GameObject* contenedor = crearHijo(editor, raiz, "Contenedor");
+    GameObject* borrable = crearHijo(editor, contenedor, "ElementoBorrable");
+    const int idContenedor = contenedor->getId();
+    const int idBorrable = borrable->getId();
+
+    // 1. El usuario borra un objeto antes de dar Play.
+    editor.getGestorComandos()->ejecutar(
+        std::make_unique<BorrarObjetoComando>(&editor, borrable, &registry));
+    CHECK(registry.getObjectByID(idBorrable) == nullptr &&
+              editor.getGestorComandos()->puedeDeshacer(),
+          "el objeto queda borrado y el comando vive en el historial de undo");
+
+    // 2. Simula Play -> Stop: guardar snapshot de la escena sin el objeto y
+    //    restaurarlo en el mismo registry (con los mismos IDs).
+    serializer.save(dir.prefijo);
+    serializer.load(dir.pathTxt, dir.semiPath);
+    CHECK(registry.getObjectByID(idContenedor) != nullptr &&
+              registry.getObjectByID(idBorrable) == nullptr,
+          "el snapshot restaurado conserva el contenedor y no tiene el borrado");
+
+    // 3. Ctrl+Z despues de salir de Play debe restaurar el objeto bajo su padre.
+    editor.getGestorComandos()->deshacer();
+    GameObject* restaurado = registry.getObjectByID(idBorrable);
+    GameObject* padreRestaurado = registry.getObjectByID(idContenedor);
+    CHECK(restaurado != nullptr && padreRestaurado != nullptr &&
+              restaurado->getParentEntity() == padreRestaurado &&
+              std::string(restaurado->inputName) == "ElementoBorrable",
+          "Ctrl+Z tras Play->Stop restaura el objeto borrado bajo su padre original");
+}
+
+// --- Creacion contextual en Jerarquia: padre explicito vs espacio vacio (raiz) ---
+void creacionContextualEnJerarquia() {
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    GameObject* raiz = registry.getRoot();
+
+    GameObject* player = crearHijo(editor, raiz, "Player");
+    GameObject* hud = MenuCrearInterfaz::crear(
+        &editor, &registry, MenuCrearInterfaz::ElementoUI::Canvas, raiz, true);
+    CHECK(hud && hud->getParentEntity() == raiz,
+          "crear Canvas con padre explicito raiz cuelga directamente de la escena");
+
+    // 1. Con `hud` seleccionado, crear en espacio vacio (padreExplicito = raiz)
+    //    NO anida dentro de `hud`: crea un Canvas nuevo directo bajo la raiz.
+    editor.selectObject(hud);
+    GameObject* textoEnVacio = MenuCrearInterfaz::crear(
+        &editor, &registry, MenuCrearInterfaz::ElementoUI::Texto, raiz, true);
+    CHECK(textoEnVacio != nullptr &&
+              textoEnVacio->getParentEntity() != hud &&
+              textoEnVacio->getParentEntity() != nullptr &&
+              textoEnVacio->getParentEntity()->getParentEntity() == raiz,
+          "click derecho en vacio crea UI bajo la escena aunque otro Canvas este seleccionado");
+
+    // 2. Click derecho sobre `hud` (padreExplicito = hud) anida directamente en `hud`
+    //    aunque otro objeto este seleccionado.
+    editor.selectObject(player);
+    GameObject* textoEnHud = MenuCrearInterfaz::crear(
+        &editor, &registry, MenuCrearInterfaz::ElementoUI::Texto, hud, true);
+    CHECK(textoEnHud != nullptr && textoEnHud->getParentEntity() == hud,
+          "click derecho sobre un Canvas anida el elemento UI directamente como su hijo");
+
+    // 3. Click derecho sobre `player` -> Nuevo objeto simple anida bajo `player`
+    //    y se deshace con Ctrl+Z.
+    auto cmdSimple = std::make_unique<CrearObjetoComando>(
+        &editor, &registry, GameObjectFactory::createSimpleObject(raiz), player);
+    const int idEsperado = -1;
+    (void)idEsperado;
+    CrearObjetoComando* refCmd = cmdSimple.get();
+    editor.getGestorComandos()->ejecutar(std::move(cmdSimple));
+    GameObject* hijoPlayer = registry.getObjectByID(refCmd->idCreado());
+    CHECK(hijoPlayer != nullptr && hijoPlayer->getParentEntity() == player,
+          "crear objeto simple sobre otro objeto lo anida automaticamente");
+
+    // 4. Click derecho sobre `player` -> Interfaz > Canvas anida el Canvas bajo `player`.
+    GameObject* canvasEnPlayer = MenuCrearInterfaz::crear(
+        &editor, &registry, MenuCrearInterfaz::ElementoUI::Canvas, player, true);
+    CHECK(canvasEnPlayer != nullptr && canvasEnPlayer->getParentEntity() == player,
+          "crear Canvas sobre un objeto lo anida como hijo de ese objeto");
+}
+
+// --- Mensajes de consola de scripts se persisten en RegistroDiagnosticos ---
+void consolaScriptsPersisteEnRegistro() {
+    CarpetaCanvas dir("funshi_consola_scripts");
+    const std::filesystem::path logPrevio = RegistroDiagnosticos::global().archivo();
+    const std::string proyectoPrevio = RegistroDiagnosticos::global().proyecto();
+    RegistroDiagnosticos::global().cambiarArchivo(
+        fs::path(dir.prefijo) / "diagnosticos_test.jsonl", "TestProyecto");
+
+    MotorScript::tablaApi()->imprimirConsola("Control Play: Boton pulsado");
+    const auto eventos = RegistroDiagnosticos::global().ultimos(10);
+    bool encontrado = false;
+    for (const EventoDiagnostico& e : eventos) {
+        if (e.modulo == "Script" && e.mensaje == "Control Play: Boton pulsado" &&
+            e.nivel == NivelDiagnostico::Informacion) {
+            encontrado = true;
+            break;
+        }
+    }
+    CHECK(encontrado,
+          "imprimirConsola registra el mensaje en RegistroDiagnosticos para Consola -> Registro");
+
+    RegistroDiagnosticos::global().cambiarArchivo(logPrevio, proyectoPrevio);
+}
+
+// --- Guardar en edicion conserva referencias de objetos y componentes en Script ---
+void scriptConservaReferenciasObjetoAlGuardar() {
+    CarpetaCanvas dir("funshi_script_refs_save");
+    SceneRegistry registry;
+    EventBus events;
+    AssetManager assets;
+    EditorController editor(&registry, nullptr, &events, &assets);
+    SceneSerializer serializer(&registry, &editor, &assets);
+
+    GameObject* raiz = registry.getRoot();
+    GameObject* boton = crearHijo(editor, raiz, "BotonJugar");
+    (void)boton;
+    GameObject* menu = crearHijo(editor, raiz, "Menu");
+    auto script = std::make_unique<Script>();
+    script->setDllPath("/tmp/Menu.java");
+
+    ReflejoScripts::ValorCampo vObj;
+    vObj.nombre = "botonJugar";
+    vObj.tag = ReflejoScripts::TagTipo::Objeto;
+    vObj.contenido = std::string("BotonJugar");
+
+    ReflejoScripts::ValorCampo vComp;
+    vComp.nombre = "hud";
+    vComp.tag = ReflejoScripts::TagTipo::Componente;
+    vComp.contenido = std::string("Gui_Stats");
+
+    script->obtenerValores() = {vObj, vComp};
+    menu->addComponent(std::move(script));
+
+    // Guardar sin resolver activo (como ocurre en modo edicion con g_escena=null)
+    ReflejoScripts::fijarResolverObjetos({});
+    serializer.save(dir.prefijo);
+
+    SceneRegistry recargada;
+    EditorController editor2(&recargada, nullptr, &events, &assets);
+    SceneSerializer serializer2(&recargada, &editor2, &assets);
+    serializer2.load(dir.pathTxt, dir.semiPath);
+
+    GameObject* menu2 = buscarPorNombre(recargada.getRoot(), "Menu");
+    Script* script2 = menu2 ? menu2->getComponent<Script>() : nullptr;
+    CHECK(script2 && script2->obtenerValores().size() == 2 &&
+              script2->obtenerValores()[0].tag == ReflejoScripts::TagTipo::Objeto &&
+              script2->obtenerValores()[0].como<std::string>() == "BotonJugar" &&
+              script2->obtenerValores()[1].tag == ReflejoScripts::TagTipo::Componente &&
+              script2->obtenerValores()[1].como<std::string>() == "Gui_Stats",
+          "guardar y recargar en edicion preserva los objetos/componentes asignados por drag&drop en Script");
+}
+
+// --- Tabulado automatico en el editor de texto nativo ---
+void autoIndentacionEditorTexto() {
+    TextEditor ed;
+    ed.SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus());
+    ed.SetTabSize(4);
+    ed.SetText("void f() {}");
+    // Cursor justo entre '{' y '}' (columna 10)
+    ed.SetCursorPosition(TextEditor::Coordinates(0, 10));
+    ed.EnterCharacter('\n', false);
+    const std::string dividido = ed.GetText();
+    CHECK(dividido == "void f() {\n    \n}\n",
+          "Enter entre { y } indenta el bloque y baja el cierre alineado");
+    CHECK(ed.GetCursorPosition().mLine == 1 && ed.GetCursorPosition().mColumn == 4,
+          "el cursor queda indentado dentro del bloque tras Enter");
+
+    ed.Undo();
+    CHECK(ed.GetText() == "void f() {}\n",
+          "Ctrl+Z deshace por completo el Enter con auto-indentacion");
+
+    // Escribir '}' en una linea con sangria vacia desindenta un nivel
+    ed.SetText("void f() {\n    ");
+    ed.SetCursorPosition(TextEditor::Coordinates(1, 4));
+    ed.EnterCharacter('}', false);
+    CHECK(ed.GetText() == "void f() {\n}\n",
+          "escribir } al inicio de una linea indentada desindenta automaticamente");
+}
+
+// --- Fisicas de Collider solo con RigidBody activo y persistencia de checkboxes ---
+void colliderSoloConRigidBodyYCheckboxes() {
+    // 1. Un objeto con RigidBody inactivo (checkbox apagado) NO bloquea a otros
+    //    cuerpos ni recibe raycast ni dispara contactos.
+    {
+        GameObject obstaculo, cae;
+        Transform* tObs = obstaculo.getComponent<Transform>();
+        Transform* tCae = cae.getComponent<Transform>();
+        tObs->setTranslatef(0.0f, 5.0f, 0.0f);
+        tCae->setTranslatef(0.0f, 7.0f, 0.0f);
+
+        auto colObs = std::make_unique<CubeCollider>(1.0f, tObs, &obstaculo);
+        auto colCae = std::make_unique<EsfereCollider>(0.5f, tCae, &cae);
+        Collider* pObs = colObs.get();
+        Collider* pCae = colCae.get();
+        obstaculo.addComponent(std::move(colObs));
+        cae.addComponent(std::move(colCae));
+
+        auto bObs = std::make_unique<RigidBody>(pObs, 0.0f);
+        auto bCae = std::make_unique<RigidBody>(pCae, 1.0f);
+        RigidBody* rObs = bObs.get();
+        RigidBody* rCae = bCae.get();
+        rObs->setActivo(false);
+        obstaculo.addComponent(std::move(bObs));
+        cae.addComponent(std::move(bCae));
+
+        BulletPhysicsAdapter fisica;
+        fisica.addRigidBody(rObs);
+        fisica.addRigidBody(rCae);
+
+        // Raycast hacia el obstaculo inactivo no debe impactar con el.
+        const ResultadoRaycast rayoInactivo =
+            fisica.raycast(0.0f, 10.0f, 0.0f, 0.0f, -1.0f, 0.0f, 8.0f);
+        CHECK(rayoInactivo.collider != pObs,
+              "un RigidBody desactivado no recibe impactos de raycast");
+
+        // La esfera cae atravesando y=5 sin quedar frenada por el obstaculo inactivo.
+        for (int i = 0; i < 60; ++i) fisica.stepSimulation(1.0f / 60.0f);
+        btTransform tr;
+        rCae->getRigidBody()->getMotionState()->getWorldTransform(tr);
+        CHECK(tr.getOrigin().y() < 4.0f,
+              "una esfera cae atravesando un collider cuyo RigidBody esta desactivado");
+        CHECK(pCae->cantidadContactos() == 0,
+              "un RigidBody desactivado no genera contactos");
+
+        // Al reactivar el RigidBody, el obstaculo vuelve al mundo y responde al raycast.
+        rObs->setActivo(true);
+        const ResultadoRaycast rayoActivo =
+            fisica.raycast(0.0f, 10.0f, 0.0f, 0.0f, -1.0f, 0.0f, 8.0f);
+        CHECK(rayoActivo.impacto && rayoActivo.collider == pObs,
+              "al reactivar el RigidBody vuelve a participar en la fisica");
+
+        fisica.removeRigidBody(rObs);
+        fisica.removeRigidBody(rCae);
+    }
+
+    // 2. Roundtrip completo de checkboxes en componentes (RigidBody, Collider,
+    //    Transform, CameraComponent, SpriteRenderer).
+    {
+        CarpetaCanvas dir("funshi_checkboxes_roundtrip");
+        {
+            SceneRegistry reg;
+            EventBus ev;
+            AssetManager assets;
+            EditorController editor(&reg, nullptr, &ev, &assets);
+            SceneSerializer ser(&reg, &editor, &assets);
+
+            GameObject* obj = crearHijo(editor, reg.getRoot(), "JugadorCheck");
+            obj->getComponent<Transform>()->childsFreeze = true;
+
+            auto col = std::make_unique<CubeCollider>(1.5f, obj->getComponent<Transform>(), obj);
+            col->setVisibleEnEscena(true);
+            Collider* colPtr = col.get();
+            obj->addComponent(std::move(col));
+
+            auto rb = std::make_unique<RigidBody>(colPtr, 2.0f);
+            rb->setActivo(false);
+            rb->fijarUsoGravedad(false);
+            rb->fijarSensor(true);
+            rb->fijarFreezePosicion(true, false, true);
+            rb->fijarFreezeRotacion(false, true, true);
+            obj->addComponent(std::move(rb));
+
+            auto cam = std::make_unique<CameraComponent>();
+            cam->setPintar(true);
+            obj->addComponent(std::move(cam));
+
+            auto spr = std::make_unique<SpriteRenderer>();
+            spr->setFiltroCercano(true);
+            obj->addComponent(std::move(spr));
+
+            ser.save(dir.prefijo);
+        }
+
+        SceneRegistry reg2;
+        EventBus ev2;
+        AssetManager assets2;
+        EditorController editor2(&reg2, nullptr, &ev2, &assets2);
+        SceneSerializer ser2(&reg2, &editor2, &assets2);
+        ser2.load(dir.pathTxt, dir.semiPath);
+
+        GameObject* obj2 = buscarPorNombre(reg2.getRoot(), "JugadorCheck");
+        CHECK(obj2 != nullptr, "el objeto de checkboxes se recarga");
+        if (obj2) {
+            CHECK(obj2->getComponent<Transform>() && obj2->getComponent<Transform>()->childsFreeze,
+                  "Transform::childsFreeze persiste al guardar y recargar");
+            auto* col2 = obj2->getComponent<Collider>();
+            CHECK(col2 && col2->estaVisibleEnEscena(),
+                  "Collider::visibleInScene persiste al guardar y recargar");
+            auto* rb2 = obj2->getComponent<RigidBody>();
+            CHECK(rb2 && !rb2->estaActivo() && !rb2->usaGravedad() && rb2->esSensor() &&
+                      rb2->posicionCongelada(0) && !rb2->posicionCongelada(1) &&
+                      rb2->posicionCongelada(2) && !rb2->rotacionCongelada(0) &&
+                      rb2->rotacionCongelada(1) && rb2->rotacionCongelada(2),
+                  "todos los checkboxes de RigidBody persisten al guardar y recargar");
+            auto* cam2 = obj2->getComponent<CameraComponent>();
+            CHECK(cam2 && cam2->getPintar(),
+                  "CameraComponent::pintar persiste al guardar y recargar");
+            auto* spr2 = obj2->getComponent<SpriteRenderer>();
+            CHECK(spr2 && spr2->getFiltroCercano(),
+                  "SpriteRenderer::filtroCercano persiste al guardar y recargar");
+        }
+    }
+}
+
+// --- API de transferencia/persistencia de objetos entre escenas (v23) ---
+void transferenciaObjetosEntreEscenasApi() {
+    const MotorScript::ScriptServices* srv = MotorScript::tablaServicios();
+    CHECK(srv != nullptr && srv->version >= 23,
+          "ScriptServices expone version >= 23 con transferencia de objetos");
+    CHECK(srv && srv->llevarObjetoAEscena && srv->mantenerObjetoEntreEscenas &&
+              srv->esObjetoPersistente,
+          "los punteros de llevar/mantener/esPersistente estan presentes en la tabla");
+
+    // Verificar contrato de inyeccion de servicios de escenas + preservacion de subarbol.
+    struct EstadoFalso {
+        void* llevado = nullptr;
+        void* persistente = nullptr;
+        std::string escenaPedida;
+    } estado;
+
+    MotorScript::ServiciosEscenasScript s{};
+    s.contexto = &estado;
+    s.solicitar = [](void* ctx, const char* nombre) {
+        static_cast<EstadoFalso*>(ctx)->escenaPedida = nombre ? nombre : "";
+        return true;
+    };
+    s.llevarObjeto = [](void* ctx, void* obj) {
+        static_cast<EstadoFalso*>(ctx)->llevado = obj;
+        return obj != nullptr;
+    };
+    s.mantenerObjeto = [](void* ctx, void* obj, bool mantener) {
+        auto* e = static_cast<EstadoFalso*>(ctx);
+        e->persistente = mantener ? obj : nullptr;
+        return obj != nullptr;
+    };
+    s.esPersistente = [](void* ctx, const void* obj) {
+        return static_cast<EstadoFalso*>(ctx)->persistente == obj;
+    };
+    MotorScript::inyectarEscenasScript(&s);
+
+    SceneRegistry escenaA;
+    auto jugador = GameObjectFactory::createSimpleObject(escenaA.getRoot(), "Jugador");
+    GameObject* ptrJugador = escenaA.createObject(std::move(jugador), nullptr);
+    auto arma = GameObjectFactory::createSimpleObject(ptrJugador, "Espada");
+    GameObject* ptrArma = escenaA.createObject(std::move(arma), ptrJugador);
+    ptrJugador->getComponent<Transform>()->setTranslatef(7.0f, 2.0f, 0.0f);
+
+    CHECK(srv->mantenerObjetoEntreEscenas(ptrJugador, true) &&
+              srv->esObjetoPersistente(ptrJugador),
+          "mantenerEntreEscenas marca la instancia como persistente");
+    CHECK(srv->llevarObjetoAEscena(ptrJugador) && estado.llevado == ptrJugador,
+          "llevarObjetoAEscena registra la instancia a transferir");
+    CHECK(srv->cargarEscena("Nivel2") && estado.escenaPedida == "Nivel2",
+          "cargarEscena solicita el destino tras marcar el objeto");
+
+    // Extraer el subarbol vivo de escenaA y restaurarlo en escenaB conservando
+    // la misma instancia (punteros), sus hijos y componentes.
+    auto subarbol = escenaA.takeSubtree(ptrJugador);
+    CHECK(subarbol.size() == 2 && !escenaA.contains(ptrJugador),
+          "takeSubtree extrae el jugador y su hijo sin destruirlos");
+
+    SceneRegistry escenaB;
+    auto enemigo = GameObjectFactory::createSimpleObject(escenaB.getRoot(), "Enemigo");
+    escenaB.createObject(std::move(enemigo), nullptr);
+    GameObject* restaurado = escenaB.restoreSubtree(std::move(subarbol), escenaB.getRoot());
+    CHECK(restaurado == ptrJugador && escenaB.contains(ptrJugador) && escenaB.contains(ptrArma),
+          "restoreSubtree transfiere la misma instancia viva del jugador y su hijo a la escena destino");
+    CHECK(ptrArma->getParentEntity() == ptrJugador &&
+              std::fabs(ptrJugador->getComponent<Transform>()->getTranslatef()[0] - 7.0f) < 1e-4f,
+          "el subarbol transferido conserva jerarquia interna y estado del transform");
+
+    MotorScript::inyectarEscenasScript(nullptr);
+}
+
+void formatoEscenaV2FramingYCompatibilidadV1() {
+    TempPruebas::CarpetaPrueba carpetaDir("funshi_escena_v2_framing");
+    const fs::path base = carpetaDir.ruta();
+    std::error_code ec;
+    fs::create_directories(base / "Scene", ec);
+    const std::string prefijo = (base / "Scene").string();
+    const std::string pathTxt = (base / "SceneBBDDObjetos.txt").string();
+    const std::string semiPath = (base / "Scene").string() + "/";
+
+    int idObj = -1;
+    // 1. Guardar escena v2 con los 6 componentes unificados.
+    {
+        SceneRegistry registry;
+        EventBus events;
+        AssetManager assets;
+        EditorController editor(&registry, nullptr, &events, &assets);
+        SceneSerializer serializer(&registry, &editor, &assets);
+
+        auto obj = GameObjectFactory::createSimpleObject(registry.getRoot(), "NodoV2");
+        GameObject* creado = editor.createGameObject(std::move(obj), registry.getRoot());
+        CHECK(creado != nullptr, "crea objeto para prueba v2");
+        if (!creado) return;
+        idObj = creado->getId();
+        creado->setTag("pruebaV2");
+
+        auto col = std::make_unique<Color>();
+        col->setColor(0.2f, 0.6f, 0.9f);
+        creado->addComponent(std::move(col));
+
+        auto luz = std::make_unique<Light>();
+        luz->setDiffuse(0.4f, 0.5f, 0.6f);
+        creado->addComponent(std::move(luz));
+
+        auto grid = std::make_unique<Grid>();
+        grid->setTam(32.0f);
+        creado->addComponent(std::move(grid));
+
+        auto aud = std::make_unique<AudioSource>();
+        aud->setRutaClip("Audio/tema.wav");
+        aud->setEspacial(true);
+        creado->addComponent(std::move(aud));
+
+        auto mus = std::make_unique<Musica>();
+        mus->anadirRuta("Audio/bgm.ogg");
+        creado->addComponent(std::move(mus));
+
+        serializer.save(prefijo);
+    }
+
+    // Verificar cabecera global en SceneBBDDObjetos.txt y FOB2 en ObjectN#.db.
+    {
+        std::ifstream idx(pathTxt);
+        std::string primeraLinea;
+        std::getline(idx, primeraLinea);
+        CHECK(primeraLinea == "# FUNSHI_SCENE_VERSION 2",
+              "SceneBBDDObjetos.txt incluye cabecera de version global 2");
+
+        std::ifstream bin(base / "Scene" / ("ObjectN" + std::to_string(idObj) + ".db"),
+                          std::ios::binary);
+        std::uint32_t magic = 0u, ver = 0u;
+        bin.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+        bin.read(reinterpret_cast<char*>(&ver), sizeof(ver));
+        CHECK(magic == 0x32424F46u && ver == 2u,
+              "ObjectN#.db comienza con cabecera FOB2 version 2");
+    }
+
+    // 2. Recargar escena v2 y comprobar integridad de todos los componentes.
+    {
+        SceneRegistry registry;
+        EventBus events;
+        AssetManager assets;
+        EditorController editor(&registry, nullptr, &events, &assets);
+        SceneSerializer serializer(&registry, &editor, &assets);
+        CHECK(serializer.load(pathTxt, semiPath),
+              "carga escena v2 con cabecera de indice sin avisos");
+        GameObject* o = registry.getObjectByID(idObj);
+        CHECK(o != nullptr && o->getTag() == "pruebaV2",
+              "recarga objeto v2 y conserva su tag");
+        if (o) {
+            auto* c = o->getComponent<Color>();
+            auto* l = o->getComponent<Light>();
+            auto* g = o->getComponent<Grid>();
+            auto* a = o->getComponent<AudioSource>();
+            auto* m = o->getComponent<Musica>();
+            CHECK(c && std::fabs(c->getColor()[1] - 0.6f) < 1e-4f,
+                  "Color v1 versionado sobrevive roundtrip v2");
+            CHECK(l && std::fabs(l->getDiffuse()[2] - 0.6f) < 1e-4f,
+                  "Light v1 versionado sobrevive roundtrip v2");
+            CHECK(g && std::fabs(g->getTam() - 32.0f) < 1e-4f,
+                  "Grid v1 versionado sobrevive roundtrip v2");
+            CHECK(a && a->isEspacial(),
+                  "AudioSource v1 versionado sobrevive roundtrip v2");
+            CHECK(m && m->getRutas().size() == 1,
+                  "Musica v1 versionada sobrevive roundtrip v2");
+        }
+    }
+
+    // 3. Inyectar un componente desconocido en medio de un ObjectN#.db v2 y
+    //    comprobar que se salta limpiamente sin perder el componente posterior ni el tag.
+    {
+        const fs::path archivoDesconocido = base / "Scene" / "ObjectN99.db";
+        {
+            std::ofstream out(archivoDesconocido, std::ios::binary | std::ios::trunc);
+            const std::uint32_t magic = 0x32424F46u; // FOB2
+            const std::uint32_t ver = 2u;
+            const std::uint32_t flags = 0u;
+            const std::uint8_t hasTO = 0u;
+            const std::uint8_t state = 1u;
+            const std::int32_t id = 99;
+            const std::int32_t tam = 1;
+            char nombre[25] = "ConDesconocido";
+            const std::uint32_t count = 3u;
+            out.write(reinterpret_cast<const char*>(&magic), sizeof(magic));
+            out.write(reinterpret_cast<const char*>(&ver), sizeof(ver));
+            out.write(reinterpret_cast<const char*>(&flags), sizeof(flags));
+            out.write(reinterpret_cast<const char*>(&hasTO), sizeof(hasTO));
+            out.write(reinterpret_cast<const char*>(&state), sizeof(state));
+            out.write(reinterpret_cast<const char*>(&id), sizeof(id));
+            out.write(reinterpret_cast<const char*>(&tam), sizeof(tam));
+            out.write(nombre, sizeof(nombre));
+            out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+
+            auto escribirComp = [&](const std::string& tipo, auto&& fn) {
+                const std::uint32_t tLen = static_cast<std::uint32_t>(tipo.size());
+                out.write(reinterpret_cast<const char*>(&tLen), sizeof(tLen));
+                out.write(tipo.data(), static_cast<std::streamsize>(tLen));
+                const std::streampos posTam = out.tellp();
+                const std::uint32_t cero = 0u;
+                out.write(reinterpret_cast<const char*>(&cero), sizeof(cero));
+                const std::streampos posIni = out.tellp();
+                fn(out);
+                const std::streampos posFin = out.tellp();
+                const std::uint32_t pLen =
+                    static_cast<std::uint32_t>(posFin - posIni);
+                out.seekp(posTam);
+                out.write(reinterpret_cast<const char*>(&pLen), sizeof(pLen));
+                out.seekp(posFin);
+            };
+
+            Transform tr;
+            tr.setTranslatef(5.0f, 6.0f, 7.0f);
+            escribirComp("Transform", [&](std::ofstream& f) { tr.saveComponent(&f); });
+            escribirComp("ComponenteFuturoXYZ", [&](std::ofstream& f) {
+                const char basura[19] = "datos_futuros_1234";
+                f.write(basura, sizeof(basura));
+            });
+            Color c;
+            c.setColor(0.3f, 0.7f, 0.1f);
+            escribirComp("Color", [&](std::ofstream& f) { c.saveComponent(&f); });
+
+            const std::uint32_t tagM = 0x31474154u;
+            const std::uint32_t tagV = 1u;
+            const std::string tag = "tagIntacto";
+            const std::uint32_t tagL = static_cast<std::uint32_t>(tag.size());
+            out.write(reinterpret_cast<const char*>(&tagM), sizeof(tagM));
+            out.write(reinterpret_cast<const char*>(&tagV), sizeof(tagV));
+            out.write(reinterpret_cast<const char*>(&tagL), sizeof(tagL));
+            out.write(tag.data(), static_cast<std::streamsize>(tagL));
+        }
+
+        auto obj = std::make_unique<SimpleObject>();
+        obj->setId(99);
+        CHECK(obj->loadEntity((base / "Scene").string()),
+              "carga ObjectN#.db v2 con componente desconocido en medio");
+        auto* c = obj->getComponent<Color>();
+        CHECK(c && std::fabs(c->getColor()[1] - 0.7f) < 1e-4f,
+              "el componente posterior al desconocido se carga alineado");
+        CHECK(obj->getTag() == "tagIntacto",
+              "el tag posterior al componente desconocido se conserva intacto");
+    }
+
+    // 4. Nombres largos (> 24 bytes) con flag kObjetoFlagNombreExtendido y
+    //    trailer NAM1 retrocompatible.
+    {
+        TempPruebas::CarpetaPrueba carpeta("funshi_nombres_largos_fob2");
+        const fs::path dirScene = carpeta.ruta() / "Scene";
+        fs::create_directories(dirScene);
+
+        const std::string nombreCorto = "PaletaIzq";
+        const std::string nombre29 = "btn_opc_musica_partida_acento";
+        const std::string nombre120(120, 'x');
+
+        auto corto = std::make_unique<SimpleObject>();
+        corto->setId(10);
+        CHECK(corto->setName(nombreCorto), "setName acepta nombre corto");
+        corto->setTag("Jugador");
+        CHECK(corto->saveEntity(dirScene.string()), "guarda objeto con nombre corto");
+
+        auto largo = std::make_unique<SimpleObject>();
+        largo->setId(11);
+        CHECK(largo->setName(nombre29), "setName acepta nombre de 29 bytes");
+        largo->setTag("BotonUI");
+        CHECK(largo->saveEntity(dirScene.string()), "guarda objeto con nombre de 29 bytes");
+
+        auto muyLargo = std::make_unique<SimpleObject>();
+        muyLargo->setId(12);
+        CHECK(muyLargo->setName(nombre120), "setName acepta nombre de 120 bytes");
+        CHECK(muyLargo->saveEntity(dirScene.string()), "guarda objeto con nombre de 120 bytes");
+
+        // Verificar cabecera FOB2 flags: 0 para corto, kObjetoFlagNombreExtendido para largo.
+        auto leerFlags = [](const fs::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            std::uint32_t m = 0, v = 0, fl = 0;
+            in.read(reinterpret_cast<char*>(&m), sizeof(m));
+            in.read(reinterpret_cast<char*>(&v), sizeof(v));
+            in.read(reinterpret_cast<char*>(&fl), sizeof(fl));
+            return fl;
+        };
+        CHECK(leerFlags(dirScene / "ObjectN10.db") == 0u,
+              "nombre <= 24 bytes deja flags FOB2 en 0");
+        CHECK((leerFlags(dirScene / "ObjectN11.db") &
+               Entity::kObjetoFlagNombreExtendido) != 0u,
+              "nombre > 24 bytes activa kObjetoFlagNombreExtendido");
+
+        auto cortoLeido = std::make_unique<SimpleObject>();
+        cortoLeido->setId(10);
+        CHECK(cortoLeido->loadEntity(dirScene.string()) &&
+                  std::string(cortoLeido->getName()) == nombreCorto &&
+                  cortoLeido->getTag() == "Jugador",
+              "round-trip de nombre corto conserva nombre y tag");
+
+        auto largoLeido = std::make_unique<SimpleObject>();
+        largoLeido->setId(11);
+        CHECK(largoLeido->loadEntity(dirScene.string()) &&
+                  std::string(largoLeido->getName()) == nombre29 &&
+                  largoLeido->getTag() == "BotonUI",
+              "round-trip de nombre de 29 bytes conserva nombre completo y tag");
+
+        auto muyLargoLeido = std::make_unique<SimpleObject>();
+        muyLargoLeido->setId(12);
+        CHECK(muyLargoLeido->loadEntity(dirScene.string()) &&
+                  std::string(muyLargoLeido->getName()) == nombre120,
+              "round-trip de nombre de 120 bytes conserva nombre completo");
+
+        // setName avisa y trunca limpiamente si excede 255 bytes.
+        const std::string excesivo(300, 'z');
+        CHECK(!muyLargoLeido->setName(excesivo) &&
+                  std::string(muyLargoLeido->getName()).size() ==
+                      GameObject::kMaxNombre - 1,
+              "setName devuelve false al truncar > 255 bytes con NUL garantizado");
+    }
+}
+
+void eventBusHandlesSegurosYReentrancia() {
+    // 1. Unicidad de ObjetoHandle ante borrado + reciclaje de int id + Undo + clear.
+    SceneRegistry reg;
+    EventBus bus;
+    AssetManager assets;
+    EditorController editor(&reg, nullptr, &bus, &assets);
+
+    auto objA = GameObjectFactory::createSimpleObject(reg.getRoot(), "A");
+    GameObject* ptrA = editor.createGameObject(std::move(objA), reg.getRoot());
+    CHECK(ptrA != nullptr && ptrA->getHandle().valido(),
+          "GameObject nace con ObjetoHandle valido");
+    const ObjetoHandle handleA = ptrA->getHandle();
+    const int idA = ptrA->getId();
+    CHECK(reg.resolver(handleA) == ptrA,
+          "SceneRegistry::resolver devuelve el objeto vivo por handle");
+
+    // Verificar que ObjectDeleted llega DESPUES de extraer el subarbol y trae
+    // tanto handle como objectId snapshot sin punteros crudos.
+    ObjetoHandle handleBorrado{};
+    int idBorrado = -1;
+    bool estabaEnEscenaAlAvisar = true;
+    const std::size_t tokObs = bus.subscribe([&](const SceneEvent& ev) {
+        if (ev.type == SceneEventType::ObjectDeleted) {
+            handleBorrado = ev.object;
+            idBorrado = ev.objectId;
+            estabaEnEscenaAlAvisar = reg.contiene(ev.object);
+        }
+    });
+
+    CHECK(editor.deleteGameObject(ptrA), "elimina objeto A");
+    CHECK(handleBorrado == handleA && idBorrado == idA,
+          "ObjectDeleted entrega ObjetoHandle y snapshot de objectId");
+    CHECK(!estabaEnEscenaAlAvisar,
+          "al recibir ObjectDeleted el objeto ya fue retirado de SceneRegistry");
+    CHECK(reg.resolver(handleA) == nullptr,
+          "resolver un ObjetoHandle destruido devuelve nullptr de forma segura");
+    bus.unsubscribe(tokObs);
+
+    // Crear nuevo objeto B: reutiliza el mismo int id pero NUNCA el ObjetoHandle.
+    auto objB = GameObjectFactory::createSimpleObject(reg.getRoot(), "B");
+    GameObject* ptrB = editor.createGameObject(std::move(objB), reg.getRoot());
+    CHECK(ptrB != nullptr && ptrB->getId() == idA,
+          "el nuevo objeto recicla el int id liberado");
+    CHECK(ptrB && ptrB->getHandle() != handleA,
+          "el ObjetoHandle nuevo nunca colisiona con el objeto borrado (sin ABA)");
+    CHECK(reg.resolver(handleA) == nullptr && reg.resolver(ptrB->getHandle()) == ptrB,
+          "resolver distingue el handle antiguo del nuevo aunque compartan int id");
+
+    // 2. Reentrancia segura en EventBus (subscribe/unsubscribe y corte por profundidad).
+    int rec = 0;
+    std::size_t t1 = 0, t2 = 0;
+    t1 = bus.subscribe([&](const SceneEvent&) {
+        ++rec;
+        bus.unsubscribe(t2);
+    });
+    t2 = bus.subscribe([&](const SceneEvent&) {
+        rec += 100;
+    });
+    bus.publish({SceneEventType::ComponentChanged, ptrB->getHandle(),
+                 ObjetoHandle{}, ptrB->getId()});
+    CHECK(rec == 1, "EventBus cancela listener en reentrancia sin UB ni invocacion");
+    bus.unsubscribe(t1);
+
+    int profundidad = 0;
+    const std::size_t tCiclo = bus.subscribe([&](const SceneEvent& ev) {
+        ++profundidad;
+        bus.publish(ev);
+    });
+    bus.publish({SceneEventType::ComponentChanged, ptrB->getHandle(),
+                 ObjetoHandle{}, ptrB->getId()});
+    CHECK(profundidad == EventBus::kMaxProfundidadEmision,
+          "EventBus limita la profundidad recursiva en kMaxProfundidadEmision");
+    bus.unsubscribe(tCiclo);
+}
+
+void colaboradoresGameSceneHeadless() {
+    // 1. AplicadorPropiedadesEscena: sincroniza luz ambiente y gravedad solo al
+    // cambiar, y respeta color de fondo 2D propio vs Apariencia en 3D.
+    {
+        SceneRegistry reg;
+        PropiedadesEscena* props =
+            reg.getRoot()->getComponent<PropiedadesEscena>();
+        if (!props) {
+            reg.getRoot()->addComponent(std::make_unique<PropiedadesEscena>());
+            props = reg.getRoot()->getComponent<PropiedadesEscena>();
+        }
+        CHECK(props != nullptr, "raiz posee PropiedadesEscena");
+        if (props) {
+            props->fijarLuzAmbiente(0.2f, 0.4f, 0.6f);
+            props->fijarGravedad(0.0f, -15.0f, 0.0f);
+            props->fijarFondo2DPropio(true);
+            props->fijarFondo2D(0.1f, 0.2f, 0.3f);
+
+            LightSystem luces;
+            PhysicsEngine fisica;
+            AplicadorPropiedadesEscena aplicador;
+            aplicador.aplicar(&reg, luces, &fisica);
+
+            const float* amb = luces.getGlobalAmbient();
+            CHECK(amb && std::fabs(amb[0] - 0.2f) < 1e-4f &&
+                      std::fabs(amb[1] - 0.4f) < 1e-4f &&
+                      std::fabs(amb[2] - 0.6f) < 1e-4f,
+                  "AplicadorPropiedadesEscena empuja luz ambiente");
+            float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+            fisica.gravedad(gx, gy, gz);
+            CHECK(std::fabs(gy - (-15.0f)) < 1e-4f,
+                  "AplicadorPropiedadesEscena empuja gravedad de escena");
+
+            // Si un script cambia la gravedad directamente, aplicar() no la pisa
+            // mientras PropiedadesEscena no cambie.
+            fisica.fijarGravedad(0.0f, -3.5f, 0.0f);
+            aplicador.aplicar(&reg, luces, &fisica);
+            fisica.gravedad(gx, gy, gz);
+            CHECK(std::fabs(gy - (-3.5f)) < 1e-4f,
+                  "AplicadorPropiedadesEscena no sobreescribe gravedad de script");
+
+            Apariencia ap;
+            float fondo2D[3] = {};
+            aplicador.colorFondo(&reg, DimensionProyecto::DosD, ap, fondo2D);
+            CHECK(std::fabs(fondo2D[0] - 0.1f) < 1e-4f &&
+                      std::fabs(fondo2D[2] - 0.3f) < 1e-4f,
+                  "colorFondo usa fondo 2D propio en proyectos 2D");
+            float fondo3D[3] = {};
+            float esperado3D[3] = {};
+            AparienciaUtil::fondoEfectivo(ap, esperado3D);
+            aplicador.colorFondo(&reg, DimensionProyecto::TresD, ap, fondo3D);
+            CHECK(std::fabs(fondo3D[0] - esperado3D[0]) < 1e-4f,
+                  "colorFondo usa Apariencia en proyectos 3D");
+        }
+    }
+
+    // 2. CompiladorScriptsEscena: transiciones del overlay y limpieza de cola.
+    {
+        CompiladorScriptsEscena comp;
+        CHECK(!comp.enCurso() && comp.colaVacia() &&
+                  !comp.overlayProgresoVisible() &&
+                  !comp.overlayResultadoVisible(),
+              "CompiladorScriptsEscena nace inactivo");
+        comp.notificarInicioPlay();
+        CHECK(comp.overlayProgresoVisible() && !comp.overlayResultadoVisible(),
+              "notificarInicioPlay muestra el overlay de progreso");
+        comp.actualizarOverlay(CompiladorScriptsEscena::kOverlayProgresoMin + 0.1f);
+        CHECK(!comp.overlayProgresoVisible() && comp.overlayResultadoVisible(),
+              "al vencer progreso el overlay pasa a mostrar el resultado");
+        comp.actualizarOverlay(CompiladorScriptsEscena::kOverlayResultadoSeg + 0.1f);
+        CHECK(!comp.overlayResultadoVisible(),
+              "el overlay de resultado se oculta al completar su duracion");
+        comp.limpiarCola();
+        CHECK(comp.colaVacia() && !comp.enCurso(),
+              "limpiarCola deja el compilador listo");
+    }
+
+    // 3. GestorCamarasEscena: siembra 2D/3D, fallback al borrar y camara edicion.
+    {
+        SceneRegistry reg;
+        EventBus bus;
+        AssetManager assets;
+        EditorController editor(&reg, nullptr, &bus, &assets);
+        GestorCamarasEscena camaras(&reg, &editor);
+
+        CameraComponent* cam2D = camaras.getActiveCamera(DimensionProyecto::DosD);
+        CHECK(cam2D != nullptr &&
+                  cam2D->getProjection() ==
+                      CameraComponent::Projection::Orthographic,
+              "GestorCamarasEscena siembra CamaraPrincipal ortografica en 2D");
+        GameObject* camObj = camaras.getActiveCameraObject();
+        CHECK(camObj != nullptr && std::string(camObj->inputName) == "CamaraPrincipal",
+              "CamaraPrincipal sembrada queda como activeCameraObject");
+
+        GameObject* extra =
+            camaras.agregarCamaraEnVistaActiva(false, DimensionProyecto::DosD);
+        CHECK(extra != nullptr && camaras.getActiveCameraId() == extra->getId(),
+              "agregarCamaraEnVistaActiva crea y selecciona la nueva camara");
+
+        // Borrar la camara solicitada hace que el gestor vuelva a la disponible.
+        CHECK(editor.deleteGameObject(extra), "borra camara extra");
+        CHECK(camaras.getActiveCameraId() == -1,
+              "getActiveCameraId vuelve a -1 si la camara solicitada murio");
+        CameraComponent* fallback =
+            camaras.getActiveCamera(DimensionProyecto::DosD);
+        CHECK(fallback == cam2D,
+              "getActiveCamera recupera CamaraPrincipal tras borrar la extra");
+
+        // Camara de edicion nunca entra al SceneRegistry y persiste su estado.
+        auto contarObjetos = [&]() {
+            reg.refreshGameObjectView();
+            auto* l = reg.getGameObjects();
+            int n = 0;
+            if (l && !l->isEmpty()) {
+                for (auto* p = l->first(); p != nullptr;
+                     p = (p != l->last()) ? l->next(p) : nullptr) {
+                    ++n;
+                }
+            }
+            return n;
+        };
+        const int cantAntes = contarObjetos();
+        GameObject* edObj = camaras.getEditorCameraObject(DimensionProyecto::TresD);
+        CHECK(edObj != nullptr && !reg.contains(edObj) &&
+                  contarObjetos() == cantAntes,
+              "la camara de edicion permanece fuera de SceneRegistry");
+        CamaraEdicion st;
+        st.configurada = true;
+        st.posicion[0] = 4.0f;
+        st.posicion[1] = 5.0f;
+        st.posicion[2] = 6.0f;
+        st.fov = 60.0f;
+        camaras.aplicarEstadoCamaraEdicion(st, DimensionProyecto::TresD);
+        const CamaraEdicion leido = camaras.obtenerEstadoCamaraEdicion();
+        CHECK(leido.configurada && std::fabs(leido.posicion[0] - 4.0f) < 1e-4f &&
+                  std::fabs(leido.fov - 60.0f) < 1e-4f,
+              "aplicarEstadoCamaraEdicion y obtenerEstadoCamaraEdicion conservan pose");
+
+        camaras.setSensibilidadCamara(0.5f);
+        camaras.setSensibilidadCamara(-2.0f);
+        CHECK(std::fabs(camaras.getSensibilidadCamara() - 0.5f) < 1e-4f,
+              "setSensibilidadCamara rechaza valores no positivos");
+    }
+
+    // 4. RastreadorCambiosEscena: dirty por EventBus, GuardCarga anidado y RAII.
+    {
+        EventBus bus;
+        bool sim = false;
+        bool juego = false;
+        {
+            RastreadorCambiosEscena rastreador(
+                bus, [&]() { return sim; }, [&]() { return juego; });
+            CHECK(!rastreador.tieneCambiosSinGuardar(),
+                  "RastreadorCambiosEscena inicia limpio");
+
+            // GuardCarga anidado suprime dirty mientras cualquiera siga activo.
+            {
+                auto gExt = RastreadorCambiosEscena::guardCargaDe(&rastreador);
+                {
+                    auto gInt = rastreador.guardCarga();
+                    bus.publish({SceneEventType::ObjectCreated, ObjetoHandle{1},
+                                 ObjetoHandle{}, 1});
+                }
+                // Tras salir del guard interno, el externo sigue suprimiendo.
+                bus.publish({SceneEventType::ObjectCreated, ObjetoHandle{2},
+                             ObjetoHandle{}, 2});
+            }
+            CHECK(!rastreador.tieneCambiosSinGuardar(),
+                  "GuardCarga anidado suprime dirty hasta cerrar el ambito externo");
+
+            // Fuera del guard y fuera de simulacion marca dirty.
+            bus.publish({SceneEventType::ComponentChanged, ObjetoHandle{2},
+                         ObjetoHandle{}, 2});
+            CHECK(rastreador.tieneCambiosSinGuardar(),
+                  "evento de edicion marca cambios sin guardar");
+
+            // En depuracion (sim && !juego) registra edicionEnDepuracion.
+            rastreador.fijarCambiosSinGuardar(false);
+            sim = true;
+            bus.publish({SceneEventType::ComponentChanged, ObjetoHandle{2},
+                         ObjetoHandle{}, 2});
+            CHECK(rastreador.edicionEnDepuracion() &&
+                      !rastreador.tieneCambiosSinGuardar(),
+                  "en depuracion registra edicionEnDepuracion sin ensuciar bandera");
+        }
+        // Destruido el rastreador, publicar en EventBus no invoca callback muerto.
+        bus.publish({SceneEventType::ObjectCreated, ObjetoHandle{3},
+                     ObjetoHandle{}, 3});
+        CHECK(true, "destruccion RAII de RastreadorCambiosEscena desuscribe EventBus");
+    }
+}

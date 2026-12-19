@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,14 +19,17 @@
 #include "SettingsColor.h"
 
 #include "../../../Objetos/GameObject.h"
-#include "../../../Objetos/Componentes/Color.h"
+#include "../../../Objetos/Componentes/Render/Color.h"
 #include <imgui.h>
+#include "../../../Localizacion/Localizacion.h"
+#include "../../Widgets/Widgets.h"
+
+using Localizacion::Texto;
 
 SettingsColor::SettingsColor(GameObject* gameObject)
     : SettingsComponent(demangle(typeid(Color).name())), gameObject(gameObject) {}
 
 void SettingsColor::showDataComponent() {
-	ImGui::Text("===ObjectColor===");
-	ImGui::ColorEdit3("Color", gameObject->auxColor);
-	gameObject->setColor(gameObject->auxColor);
+    Widgets::campoColor(Localizacion::tr(Texto::Color), gameObject->auxColor);
+    gameObject->setColor(gameObject->auxColor);
 }

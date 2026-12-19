@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,6 +26,8 @@
 
 #include "ProjectPaths.h"
 #include "Apariencia.h"
+#include "AtajosTecladoEditor.h"
+#include "CamaraEdicion.h"
 #include "DimensionProyecto.h"
 
 // Persistencia JSON pura: carga/guarda datos de configuración general y de proyecto.
@@ -35,11 +37,14 @@ public:
     struct General {
         int version = 2;
         std::string ultimoProyecto;      // vacío = primer arranque
-        std::string idioma = "Espanol";
+        std::string idioma = "es"; // codigo de Localizacion
         float sensibilidadCamara = 0.15f;
         float sensibilidadMovimientoCamara = 1.0f;
         float volumenMaestro = 1.0f; // volumen general de efectos (0.0 - 1.0)
+        float escalaInterfaz = 0.0f; // 0 = la del monitor; otro valor = factor elegido
         Apariencia apariencia;
+        MapaAtajosEditor atajosEditor;
+        GestorPerfilesAtajosEditor perfilesAtajos;
         // Mods del motor activos (id -> habilitado). Los mods del proyecto
         // viven en ConfigPersistence::Proyecto, porque el ambito decide que
         // archivo los guarda.
@@ -48,10 +53,17 @@ public:
 
     struct Proyecto {
         int version = 3;
-        bool ventanaCamarasAbierta = true;
+        bool ventanaCamarasAbierta = false;
         int gizmoOperacion = 7;
         bool gizmoGlobal = false;
         int camaraActivaId = -1;
+        // Camara libre del viewport del editor (independiente de la escena).
+        CamaraEdicion camaraEdicion;
+        // Varias escenas: id de la escena abierta (vacio = la principal) y el
+        // estado de las demas por id. camaraActivaId y camaraEdicion de arriba
+        // son siempre los de la escena abierta.
+        std::string escenaAbierta;
+        std::map<std::string, EstadoEscenaEditor> escenas;
         // Dimension del proyecto (2D/3D). Se decide al crear el proyecto y no
         // cambia; un proyecto previo a este campo se lee como 3D.
         DimensionProyecto dimension = DimensionProyecto::TresD;
@@ -86,10 +98,15 @@ public:
     // Si `ruta` vacío, usa ruta canónica del proyecto.
     static Proyecto cargarProyecto(const std::string& nombreProyecto, const std::string& ruta = "");
 
-    // Guarda configuración de proyecto (incluye el estado de ventanas: es el
-    // único camino de escritura, para que no existan dos formas de persistir
-    // el mismo archivo).
+    // Guarda configuracion de proyecto preservando claves desconocidas de disco.
     static void guardarProyecto(const Proyecto& p, const std::string& nombreProyecto, const std::string& ruta = "");
+
+    // Guarda configuracion de proyecto fusionando sobre el JSON actual de disco
+    // solo los campos que cambiaron respecto a `base` (si no es nulo), para
+    // evitar sobrescribir ediciones concurrentes hechas fuera del editor.
+    static Proyecto guardarProyectoFusionado(const Proyecto& actual, const Proyecto* base,
+                                             const std::string& nombreProyecto,
+                                             const std::string& ruta = "");
 
 private:
     // Helpers para Apariencia

@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con API grafica intercambiable e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,6 +24,8 @@
 #include <string>
 
 #include "Apariencia.h"
+#include "AtajosTecladoEditor.h"
+#include "CamaraEdicion.h"
 #include "DimensionProyecto.h"
 
 // Configuracion global del editor (interfaz + menu), persistida en JSON junto
@@ -45,7 +47,7 @@ public:
         // uno: si se materializara, guardarGeneral escribe "ultimoProyecto" y
         // sus carpetas se crearian solas al reabrir.
         std::string nombreProyecto = "";
-        std::string idioma = "Espanol";
+        std::string idioma = "es"; // codigo de Localizacion
         float sensibilidadCamara = 0.15f;
         // Sensibilidad de movimiento (WASD) de la camara del editor. Es global
         // (vista Opciones del menu), como sensibilidadCamara; se aplica a la
@@ -54,8 +56,9 @@ public:
         // Volumen maestro de efectos de sonido (0.0 silenciado, 1.0 maxima).
         // Se aplica al bus de efectos por AudioEngine::setVolumenMaestro.
         float volumenMaestro = 1.0f;
+        float escalaInterfaz = 0.0f; // 0 = la del monitor
         // Seccion "editor": estado de interfaz (GameScene).
-        bool ventanaCamarasAbierta = true;
+        bool ventanaCamarasAbierta = false;
         int gizmoOperacion = 7;
         // sistema de coordenadas del gizmo: false = LOCAL, true = GLOBAL/WORLD.
         bool gizmoGlobal = false;
@@ -63,6 +66,13 @@ public:
         // (GameScene usa la primera camara). Se persiste por id porque los
         // archivos de escena ya usan ese id estable.
         int camaraActivaId = -1;
+        // Camara libre del viewport del editor (persistida por proyecto).
+        CamaraEdicion camaraEdicion;
+        // Escena abierta (id del indice de escenas; vacio = la principal) y el
+        // estado de las otras escenas por id. Los dos campos de arriba son los
+        // de la escena abierta; al cambiar de escena se guardan aca.
+        std::string escenaAbierta;
+        std::map<std::string, EstadoEscenaEditor> estadoEscenas;
         // Dimension del proyecto (2D/3D), fijada al crearlo. Los proyectos
         // previos a este campo se leen como 3D.
         DimensionProyecto dimension = DimensionProyecto::TresD;
@@ -76,6 +86,8 @@ public:
         // Apariencia del editor (tema, modo B/N, acento de la UI y fondo 3D).
         // En la version 2 del archivo para permitir migracion tolerante.
         Apariencia apariencia;
+        MapaAtajosEditor atajosEditor;
+        GestorPerfilesAtajosEditor perfilesAtajos;
     };
 
     // Ruta del archivo por plataforma. Vive bajo la raiz de datos, que el motor
@@ -125,10 +137,6 @@ public:
 
     // Ruta del layout de ventanas de ImGui: <directorioMemory>/imgui.ini
     static std::string rutaImguiIni(const std::string& nombreProyecto = "Nuevo Proyecto");
-
-    // Carpeta de clips de audio del proyecto (assets del usuario):
-    // <directorioProyecto>/src<nombreProyecto>/Sonidos
-    static std::string directorioSonidos(const std::string& nombreProyecto = "Nuevo Proyecto");
 
     // Carpeta con los fuentes de script del proyecto (los que el usuario
     // compila para su juego, junto a los demas assets del explorador):
@@ -218,6 +226,11 @@ public:
     void cargarGeneral(const std::string& ruta = "");
     void guardarProyecto(const std::string& nombreProyecto, const std::string& ruta = "");
     void cargarProyecto(const std::string& nombreProyecto, const std::string& ruta = "");
+    // Recarga cambios externos en ConfiguracionProyecto.json aplicando fusion
+    // de tres vias por campo para conservar ediciones locales y adoptar cambios
+    // hechos fuera del editor. Devuelve true si algun campo en memoria cambio.
+    bool recargarProyectoExterno(const std::string& nombreProyecto,
+                                 const std::string& ruta = "");
 
     // Guardado diferido de la CONFIG GENERAL. Los cambios en vivo de Opciones
     // (apariencia/idioma/sensibilidades) publican un evento mientras el usuario
@@ -236,13 +249,41 @@ public:
     const Datos& datos() const noexcept { return datos_; }
     Datos& datos() noexcept { return datos_; }
 
+    // Resuelve el mapa de atajos activo segun el proyecto actual y su dimension
+    // (2D hereda global2D con W/S <-> SPACE/SHIFT; 3D hereda global3D; o el
+    // perfil asociado especificamente al proyecto).
+    const MapaAtajosEditor& resolverAtajosActivos() const noexcept {
+        return datos_.perfilesAtajos.resolverParaProyecto(
+            datos_.nombreProyecto, datos_.dimension == DimensionProyecto::DosD);
+    }
+
     // Vuelve los datos a los defaults de fabrica (accion "Restablecer
     // configuracion" del menu). El llamador (main) conserva luego nombreProyecto
     // para no cambiar de proyecto/carpeta, y reapica escena/ventanas.
-    void restablecer() noexcept { datos_ = Datos{}; }
+    void restablecer() noexcept {
+        datos_ = Datos{};
+        tieneBaseProyectoDisco_ = false;
+    }
 
 private:
+    struct BaseProyectoDisco {
+        int version = 3;
+        bool ventanaCamarasAbierta = false;
+        int gizmoOperacion = 7;
+        bool gizmoGlobal = false;
+        int camaraActivaId = -1;
+        CamaraEdicion camaraEdicion;
+        std::string escenaAbierta;
+        std::map<std::string, EstadoEscenaEditor> escenas;
+        DimensionProyecto dimension = DimensionProyecto::TresD;
+        std::map<std::string, bool> estadoVentanas;
+        std::map<std::string, bool> mods;
+    };
+
     Datos datos_;
+    BaseProyectoDisco baseProyectoDisco_;
+    std::string rutaBaseProyectoDisco_;
+    bool tieneBaseProyectoDisco_ = false;
     // Estado del guardado diferido de la config general (ver arriba).
     bool generalPendiente = false;
     // Ruta destino del guardado pendiente ("" = canonica) para que el volcado

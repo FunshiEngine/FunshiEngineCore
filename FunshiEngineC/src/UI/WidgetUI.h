@@ -1,5 +1,5 @@
 /*
-    FunshiEngineC - Motor de juegos 3D con OpenGL e ImGui
+    FunshiEngineGL - Motor de juegos 3D con OpenGL e ImGui
     Copyright 2026 Gianfranco Ivan Enrique
 
     Licensed under the Apache License, Version 2.0 (the "License");
@@ -53,6 +53,23 @@ struct WidgetUI {
     // Si el widget se dibuja. Un widget invisible no se dibuja ni recibe el
     // raton, pero sigue en la lista (su estado se conserva).
     bool visible = true;
+    // Alineacion horizontal del texto dentro del rectangulo del widget.
+    AlineacionTextoUI alineacionTexto = AlineacionTextoUI::Izquierda;
+    // Si es true, ajusta automaticamente las lineas al ancho del widget (word-wrap).
+    bool ajustarLinea = false;
+    // Si el texto de una etiqueta se centra en el alto del widget (si no, va
+    // arriba).
+    bool centrarVertical = false;
+    // Si un panel o una imagen visible tapa el raton a los widgets que quedan
+    // debajo: un boton tapado no recibe el clic.
+    bool bloqueaRaton = false;
+    // Si un boton acepta el raton. Un boton no interactivo se dibuja atenuado.
+    bool interactivo = true;
+    // Si el boton usa `colorSobre` y `colorPulsado` en lugar de aclarar
+    // `color` cuando tiene el raton encima.
+    bool coloresDeEstado = false;
+    ColorUI colorSobre;
+    ColorUI colorPulsado;
 };
 
 #endif // WIDGETUI_H
