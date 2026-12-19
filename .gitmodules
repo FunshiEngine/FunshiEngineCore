@@ -1,0 +1,6 @@
+[submodule "FunshiEngineC/External/FunshiEngineAssets"]
+	path = FunshiEngineC/External/FunshiEngineAssets
+	url = https://github.com/FunshiEngine/FunshiEngineAssets.git
+[submodule "FunshiEngineC/External/FunshiEngineSceneSerialization"]
+	path = FunshiEngineC/External/FunshiEngineSceneSerialization
+	url = https://github.com/FunshiEngine/FunshiEngineSceneSerialization.git
